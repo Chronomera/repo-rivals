@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Rivals</AssemblyName>
+    <RivalsPublicPoolOrigin Condition="'$(RivalsPublicPoolOrigin)' == ''">https://repo-rivals-matchmaking.daringniche5.chatgpt.site</RivalsPublicPoolOrigin>
+    <RepoManaged>$(RepoGameDirectory)/REPO_Data/Managed</RepoManaged>
+    <PinnedGameHash>FD720445EA0F5912062E71C9CABC90CDB17D95576112E48A4758BAA29B5E878A</PinnedGameHash>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="RivalsPublicPoolOrigin" Value="$(RivalsPublicPoolOrigin)" />
+    <ProjectReference Include="../Rivals.Rules/Rivals.Rules.csproj" />
+    <Reference Include="BepInEx" HintPath="$(RepoLoaderCore)/BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(RepoLoaderCore)/0Harmony.dll" Private="false" />
+    <Reference Include="Assembly-CSharp" HintPath="$(RepoManaged)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="Assembly-CSharp-firstpass" HintPath="$(RepoManaged)/Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="UnityEngine" HintPath="$(RepoManaged)/UnityEngine.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(RepoManaged)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.PhysicsModule" HintPath="$(RepoManaged)/UnityEngine.PhysicsModule.dll" Private="false" />
+    <Reference Include="UnityEngine.AIModule" HintPath="$(RepoManaged)/UnityEngine.AIModule.dll" Private="false" />
+    <Reference Include="UnityEngine.UI" HintPath="$(RepoManaged)/UnityEngine.UI.dll" Private="false" />
+    <Reference Include="UnityEngine.UIModule" HintPath="$(RepoManaged)/UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="UnityEngine.IMGUIModule" HintPath="$(RepoManaged)/UnityEngine.IMGUIModule.dll" Private="false" />
+    <Reference Include="Unity.TextMeshPro" HintPath="$(RepoManaged)/Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="PhotonUnityNetworking" HintPath="$(RepoManaged)/PhotonUnityNetworking.dll" Private="false" />
+    <Reference Include="PhotonRealtime" HintPath="$(RepoManaged)/PhotonRealtime.dll" Private="false" />
+    <Reference Include="Photon3Unity3D" HintPath="$(RepoManaged)/Photon3Unity3D.dll" Private="false" />
+    <Reference Include="PhotonVoice" HintPath="$(RepoManaged)/PhotonVoice.dll" Private="false" />
+    <Reference Include="PhotonVoice.API" HintPath="$(RepoManaged)/PhotonVoice.API.dll" Private="false" />
+    <Reference Include="PhotonVoice.PUN" HintPath="$(RepoManaged)/PhotonVoice.PUN.dll" Private="false" />
+    <Reference Include="Facepunch.Steamworks.Win64" HintPath="$(RepoManaged)/Facepunch.Steamworks.Win64.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="VerifyLocalDependencies" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(RepoManaged)/Assembly-CSharp.dll') Or !Exists('$(RepoLoaderCore)/BepInEx.dll')" Text="Run tools/Build.ps1 to resolve the verified game and BepInEx paths." />
+    <GetFileHash Files="$(RepoManaged)/Assembly-CSharp.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualGameHash" />
+    </GetFileHash>
+    <Error Condition="'$(ActualGameHash)' != '$(PinnedGameHash)'" Text="Unsupported Assembly-CSharp.dll. Inspect the new game build before updating the pin." />
+  </Target>
+</Project>

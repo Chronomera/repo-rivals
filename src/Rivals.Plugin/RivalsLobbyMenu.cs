@@ -1,0 +1,466 @@
+using System.Reflection;
+using HarmonyLib;
+using Photon.Pun;
+using Rivals.Rules;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.UI;
+
+namespace Rivals.Plugin;
+
+internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
+{
+    private const int CodeLimit = 80;
+    private const float TitleY = 80f;
+    private const float TitleHeight = 40f;
+    private const float JoinHelpY = 25f;
+    private const float JoinHelpHeight = 34f;
+    private const float JoinFieldY = -18f;
+    private const float JoinFieldHeight = 25f;
+    private const float ActionsY = -80f;
+    private const float ActionsHeight = 30f;
+    private const float JoinPanelHeight = 230f;
+    private const float HighlightWidth = 0.92f;
+    private const float HighlightHeight = 0.88f;
+    private static readonly FieldInfo LobbyInvite = Field<MenuPageLobby>("inviteButton");
+    private static readonly FieldInfo CurrentPage = Field<MenuManager>("currentMenuPage");
+    private static readonly FieldInfo PageState = Field<MenuPage>("currentPageState");
+    private static readonly FieldInfo Header = Field<MenuPage>("menuHeader");
+    private static readonly FieldInfo HeaderName = Field<MenuPage>("menuHeaderName");
+    private static readonly FieldInfo PopupAnimation = Field<MenuPage>("popUpAnimation");
+    private static readonly FieldInfo First = Field<MenuPageTwoOptions>("option1Button");
+    private static readonly FieldInfo Second = Field<MenuPageTwoOptions>("option2Button");
+    private static readonly FieldInfo Body = Field<MenuPageTwoOptions>("bodyTextMesh");
+    private static readonly FieldInfo OptionTwo = Field<MenuPageTwoOptions>("option2Event");
+    private static readonly FieldInfo InputBack = Field<MenuPagePopUpTextInput>("backButton");
+    private static readonly FieldInfo InputConfirm = Field<MenuPagePopUpTextInput>("confirmButton");
+    private static readonly FieldInfo InputControl = Field<MenuPagePopUpTextInput>("menuTextInput");
+    private static readonly FieldInfo InputBody = Field<MenuPagePopUpTextInput>("bodyTextMesh");
+    private static readonly FieldInfo InputAllowEmpty = Field<MenuPagePopUpTextInput>("allowEmpty");
+    private static readonly FieldInfo InputConfirmed = Field<MenuPagePopUpTextInput>("confirmEvent");
+    private static readonly FieldInfo InputCancelled = Field<MenuPagePopUpTextInput>("cancelEvent");
+    private static readonly FieldInfo InputValue = Field<MenuTextInput>("textCurrent");
+    private static readonly FieldInfo InputLimit = Field<MenuTextInput>("maxLength");
+    private static readonly FieldInfo InputUpperOnly = Field<MenuTextInput>("upperOnly");
+    private static readonly FieldInfo ButtonLabel = Field<MenuButton>("buttonTextString");
+    private static readonly PropertyInfo PageInteractable = AccessTools.DeclaredProperty(typeof(MenuPage), "isInteractable");
+    private static readonly PropertyInfo ButtonSelectable = AccessTools.DeclaredProperty(typeof(MenuButton), "menuSelectableElement");
+    private static readonly PropertyInfo InputSelectable = AccessTools.DeclaredProperty(typeof(MenuTextInput), "menuSelectableElement");
+    private static readonly MethodInfo RefreshInput = AccessTools.DeclaredMethod(typeof(MenuTextInput), "InputTextSet");
+    private MenuButton? lobbyEntry;
+    private MenuPage? page;
+    private MenuPage? joinPage;
+    private MenuButton? first;
+    private MenuButton? second;
+    private MenuButton? third;
+    private MenuButton? discover;
+    private MenuButton? paste;
+    private TextMeshProUGUI? body;
+    private TextMeshProUGUI? joinHelp;
+    private bool showSearchConsent;
+
+    public bool IsOpen => IsOpenPage(page) || IsOpenPage(joinPage);
+
+    public void AttachLobbyEntry(MenuPageLobby? stock)
+    {
+        var eligible = stock && PhotonNetwork.CurrentRoom is { IsOffline: false, IsVisible: false };
+        if (lobbyEntry && (!eligible || lobbyEntry.GetComponentInParent<MenuPageLobby>() != stock))
+            RemoveLobbyEntry();
+        if (!eligible || lobbyEntry || LobbyInvite.GetValue(stock) is not MenuButton invite || !invite ||
+            invite.transform.parent?.parent?.Find("CenterGroup") is not { } column || !column ||
+            !column.TryGetComponent<VerticalLayoutGroup>(out _) ||
+            column.GetComponentInChildren<MenuButton>(true) is not { } template || !template)
+            return;
+
+        // The centre column has one stock button. The neighbouring columns already have two rows.
+        lobbyEntry = CloneButton(template, column, "Rivals multiplayer", Open);
+    }
+
+    public void Open()
+    {
+        if (IsOpen)
+            return;
+        page = OpenDialog(MenuPageIndex.PopUpTwoOptions);
+        if (!page || !page.TryGetComponent<MenuPageTwoOptions>(out var options))
+        {
+            Close();
+            return;
+        }
+
+        HeaderName.SetValue(page, "R.E.P.O Rivals");
+        if (Header.GetValue(page) is TextMeshProUGUI title && title)
+            title.text = "R.E.P.O Rivals";
+        first = (MenuButton)First.GetValue(options);
+        second = (MenuButton)Second.GetValue(options);
+        body = (TextMeshProUGUI)Body.GetValue(options);
+        OptionTwo.SetValue(options, null); // The stock Back action closes the page without choosing Join.
+        BindButton(first, FirstAction);
+        BindButton(second, SecondAction);
+        third = CloneButton(second, second.transform.parent, "Back", ThirdAction);
+        if (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled || lobby.LocalSearchEnabled)
+        {
+            var row = (RectTransform)second.transform.parent;
+            row.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 415f);
+            discover = CloneButton(second, row, "Find rivals", DiscoverAction);
+            discover.transform.SetSiblingIndex(third.transform.GetSiblingIndex());
+        }
+        CompactHighlight(page);
+        Refresh();
+    }
+
+    public void Refresh()
+    {
+        if (!IsOpenPage(page))
+            return;
+        SetButton(discover, lobby.HasCode || lobby.Searching ? null : !showSearchConsent ? "Find rivals"
+            : lobby.RivalPoolEnabled && lobby.FriendSearchEnabled && lobby.LocalSearchEnabled ? "This PC" : null);
+        if (lobby.Searching)
+        {
+            SetButton(first, lobby.CanStopSearch ? "Stop searching" : null);
+            SetButton(second, "Close");
+            SetButton(third, null);
+            SetBody(lobby.Message);
+        }
+        else if (showSearchConsent)
+        {
+            SetButton(first, lobby.RivalPoolEnabled ? "Public rivals" : "Start search");
+            SetButton(second, "Back");
+            SetButton(third, lobby.RivalPoolEnabled && lobby.FriendSearchEnabled ? "Steam friends"
+                : (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled) && lobby.LocalSearchEnabled ? "This PC" : null);
+            SetBody(lobby.RivalPoolEnabled
+                ? "Public rivals can pair you with non-friends in the configured Rivals pool. The pool receives your Steam ID. Your original lobby stays private. PvP and stolen loot can end your run."
+                : lobby.FriendSearchEnabled
+                ? "Steam friends playing R.E.P.O. can see that you're searching. Two private solo crews can share the next mission. PvP and stolen loot can end your run."
+                : "This Windows account only. Two private solo crews can share the next mission. PvP and stolen loot can end your run.");
+        }
+        else if (lobby.HasCode)
+        {
+            var code = lobby.HostedCode;
+            SetButton(first, code is not null ? "Copy code" : lobby.CanCancelCode ? "Cancel code" : null);
+            SetButton(second, "Close");
+            SetButton(third, code is not null && lobby.CanCancelCode ? "Cancel code" : null);
+            SetBody(code is not null ? $"Share this code with the other crew.\n{code}\n\n{lobby.Message}" : lobby.Message);
+        }
+        else
+        {
+            SetButton(first, "Host a code");
+            SetButton(second, "Join a code");
+            SetButton(third, "Back");
+            var help = "Host generates a shareable code. Join uses your friend's code.\nBoth crews need separate private R.E.P.O. lobbies to pair.";
+            SetBody(string.IsNullOrEmpty(lobby.Message) ? help : lobby.Message);
+        }
+    }
+
+    private void FirstAction()
+    {
+        if (lobby.Searching)
+            lobby.StopSearch();
+        else if (showSearchConsent)
+        {
+            showSearchConsent = false;
+            if (lobby.RivalPoolEnabled)
+                lobby.BeginRivalPoolSearch();
+            else if (lobby.FriendSearchEnabled)
+                lobby.BeginFriendSearch();
+            else
+                lobby.BeginLocalSearch();
+        }
+        else if (!lobby.HasCode)
+            lobby.HostCode();
+        else if (lobby.HostedCode is not null)
+            lobby.CopyCode();
+        else
+            lobby.CancelCode();
+        Refresh();
+    }
+
+    private void SecondAction()
+    {
+        if (lobby.HasCode || lobby.Searching)
+            Close();
+        else if (showSearchConsent)
+        {
+            showSearchConsent = false;
+            Refresh();
+        }
+        else
+            OpenJoin();
+    }
+
+    private void ThirdAction()
+    {
+        if (showSearchConsent)
+        {
+            showSearchConsent = false;
+            if (lobby.RivalPoolEnabled && lobby.FriendSearchEnabled)
+                lobby.BeginFriendSearch();
+            else if (lobby.LocalSearchEnabled)
+                lobby.BeginLocalSearch();
+            Refresh();
+        }
+        else if (lobby.HasCode)
+        {
+            lobby.CancelCode();
+            Refresh();
+        }
+        else
+            Close();
+    }
+
+    private void DiscoverAction()
+    {
+        if (showSearchConsent)
+        {
+            showSearchConsent = false;
+            lobby.BeginLocalSearch();
+        }
+        else
+            showSearchConsent = true;
+        Refresh();
+    }
+
+    private void OpenJoin()
+    {
+        if (!IsOpenPage(page) || IsOpenPage(joinPage))
+            return;
+
+        var animation = PopupAnimation.GetValue(page);
+        ClosePage(page);
+        page = null;
+        joinPage = OpenDialog(MenuPageIndex.PopUpTextInput);
+        if (!joinPage || !joinPage.TryGetComponent<MenuPagePopUpTextInput>(out var inputPage) ||
+            InputBack.GetValue(inputPage) is not MenuButton back || !back ||
+            InputConfirm.GetValue(inputPage) is not MenuButton confirm || !confirm ||
+            InputControl.GetValue(inputPage) is not MenuTextInput input || !input)
+        {
+            ClosePage(joinPage);
+            ReturnFromJoin();
+            return;
+        }
+
+        var dialog = joinPage;
+        PopupAnimation.SetValue(dialog, animation);
+        InputValue.SetValue(input, "");
+        InputLimit.SetValue(input, CodeLimit);
+        InputUpperOnly.SetValue(input, false);
+        InputAllowEmpty.SetValue(inputPage, false);
+        var submitted = new UnityEvent<string>();
+        submitted.AddListener(_ =>
+        {
+            if (joinPage == dialog)
+                ReturnFromJoin();
+        });
+        InputConfirmed.SetValue(inputPage, submitted);
+        var cancelled = new UnityEvent();
+        cancelled.AddListener(() =>
+        {
+            if (joinPage == dialog)
+                ReturnFromJoin();
+        });
+        InputCancelled.SetValue(inputPage, cancelled);
+        SetButton(confirm, "Join");
+        paste = CloneButton(back, back.transform.parent, "Paste code", () => PasteCode(input));
+        paste.transform.SetSiblingIndex(back.transform.GetSiblingIndex() + 1);
+        LayoutJoinDialog(dialog, inputPage, input, back);
+        CompactHighlight(dialog);
+    }
+
+    internal bool BeforeJoinConfirm(MenuPagePopUpTextInput inputPage)
+    {
+        // Stock confirm closes the popup before invoking its event. Validate first for both the button and Enter.
+        if (!joinPage || inputPage.gameObject != joinPage.gameObject)
+            return true;
+        if (!IsOpenPage(joinPage) || PageInteractable.GetValue(joinPage) is not true ||
+            InputControl.GetValue(inputPage) is not MenuTextInput input || !input)
+            return false;
+        if (lobby.TryJoinCode(InputValue.GetValue(input) as string) is not { } problem)
+            return true;
+        if (joinHelp)
+        {
+            joinHelp.text = problem;
+            joinHelp.color = new Color(1f, 0.65f, 0.52f);
+        }
+        return false;
+    }
+
+    internal static MenuPage? OpenDialog(MenuPageIndex index)
+    {
+        if (!MenuManager.instance || !MenuHolder.instance)
+            return null;
+        var manager = MenuManager.instance;
+        return IsOpenPage(CurrentPage.GetValue(manager) as MenuPage) ? manager.PageOpenOnTop(index) : manager.PageOpen(index, false);
+    }
+
+    private void ReturnFromJoin()
+    {
+        joinPage = null;
+        paste = null;
+        joinHelp = null;
+        Open();
+    }
+
+    private void LayoutJoinDialog(MenuPage native, MenuPagePopUpTextInput inputPage, MenuTextInput input, MenuButton back)
+    {
+        HeaderName.SetValue(native, "Join Rivals");
+        if (native.transform.Find("Panel") is RectTransform panel && panel)
+            CentreRow(panel, 0f, 370f, JoinPanelHeight);
+        CentreRow((RectTransform)input.transform, JoinFieldY, 320f, JoinFieldHeight);
+        CentreRow((RectTransform)back.transform.parent, ActionsY, 300f, ActionsHeight);
+
+        if (Header.GetValue(native) is not TextMeshProUGUI title || !title)
+            return;
+        title.text = "Join Rivals";
+        title.rectTransform.SetParent(native.transform, false);
+        CentreRow(title.rectTransform, TitleY, 320f, TitleHeight);
+        var help = InputBody.GetValue(inputPage) as TextMeshProUGUI;
+        // The stock text popup can share its title and body label. The helper needs its own row.
+        if (!help || help == title || help.transform.IsChildOf(input.transform))
+            help = UnityEngine.Object.Instantiate(title, native.transform, false);
+        help.rectTransform.SetParent(native.transform, false);
+        CentreRow(help.rectTransform, JoinHelpY, 320f, JoinHelpHeight);
+        help.text = "Paste the code your friend shared.";
+        help.enableAutoSizing = true;
+        help.fontSizeMin = 10f;
+        help.fontSizeMax = 12f;
+        help.alignment = TextAlignmentOptions.Center;
+        help.raycastTarget = false;
+        joinHelp = help;
+    }
+
+    private static void CentreRow(RectTransform row, float y, float width, float height)
+    {
+        row.anchorMin = row.anchorMax = row.pivot = new Vector2(0.5f, 0.5f);
+        row.anchoredPosition = new Vector2(0f, y);
+        row.sizeDelta = new Vector2(width, height);
+    }
+
+    internal static void CompactHighlight(MenuPage native)
+    {
+        // The stock box still tracks the original hit areas. Scale only its decorative image.
+        if (native.GetComponentInChildren<MenuSelectionBox>(true) is { } box && box &&
+            box.GetComponentInChildren<RawImage>(true) is { } image && image)
+            image.rectTransform.localScale = Vector3.Scale(image.rectTransform.localScale, new Vector3(HighlightWidth, HighlightHeight, 1f));
+    }
+
+    internal void WireJoinNavigation(MenuPagePopUpTextInput inputPage)
+    {
+        if (!joinPage || inputPage.gameObject != joinPage.gameObject || !paste ||
+            InputBack.GetValue(inputPage) is not MenuButton back || InputConfirm.GetValue(inputPage) is not MenuButton confirm ||
+            InputControl.GetValue(inputPage) is not MenuTextInput field)
+            return;
+        var input = InputSelectable.GetValue(field) as MenuSelectableElement;
+        var middle = ButtonSelectable.GetValue(paste) as MenuSelectableElement;
+        var left = ButtonSelectable.GetValue(back) as MenuSelectableElement;
+        var right = ButtonSelectable.GetValue(confirm) as MenuSelectableElement;
+        if (!input || !middle || !left || !right)
+            return;
+        Connect(left, input, null, middle);
+        Connect(middle, input, left, right);
+        Connect(right, input, middle, null);
+        input.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnDown = right };
+
+        static void Connect(Selectable button, Selectable above, Selectable? left, Selectable? right) =>
+            button.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = above, selectOnLeft = left, selectOnRight = right };
+    }
+
+    private static void PasteCode(MenuTextInput input)
+    {
+        var clipboard = GUIUtility.systemCopyBuffer.Trim();
+        if (!input || clipboard.Length == 0 || clipboard.Length > CodeLimit)
+            return;
+        InputValue.SetValue(input, clipboard);
+        RefreshInput.Invoke(input, null);
+    }
+
+    internal static MenuButton CloneButton(MenuButton template, Transform parent, string label, Action action)
+    {
+        // Replace the stock UnityEvent before enabling the clone, so it never performs the source button's action.
+        var staging = new GameObject("Rivals menu setup", typeof(RectTransform));
+        staging.SetActive(false);
+        staging.transform.SetParent(parent, false);
+        var clone = UnityEngine.Object.Instantiate(template, staging.transform, false);
+        clone.name = label;
+        if (clone.GetComponentInChildren<TextMeshProUGUI>(true) is { } text && text)
+        {
+            foreach (var binding in text.GetComponents<Behaviour>().Where(component =>
+                component.GetType().Name is "LocalizationChangedEvent" or "LocalizeChangedUI"))
+            {
+                binding.enabled = false;
+                UnityEngine.Object.Destroy(binding);
+            }
+            text.enableAutoSizing = true;
+        }
+        BindButton(clone, action);
+        SetButton(clone, label);
+        if (clone.GetComponentInChildren<MenuSelectableElement>(true) is { } selectable && selectable)
+            selectable.navigation = new Navigation { mode = Navigation.Mode.Automatic };
+        clone.transform.SetParent(parent, false);
+        UnityEngine.Object.Destroy(staging);
+        return clone;
+    }
+
+    internal static void BindButton(MenuButton menuButton, Action action)
+    {
+        var button = menuButton.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();
+        button.onClick.AddListener(() => action());
+    }
+
+    internal static void SetButton(MenuButton? button, string? label)
+    {
+        if (!button)
+            return;
+        if (label is not null && (string?)ButtonLabel.GetValue(button) != label)
+        {
+            ButtonLabel.SetValue(button, label);
+            if (button.GetComponentInChildren<TextMeshProUGUI>(true) is { } text && text)
+                text.text = label;
+        }
+        if (button.gameObject.activeSelf != (label is not null))
+            button.gameObject.SetActive(label is not null);
+    }
+
+    private void SetBody(string text)
+    {
+        if (body && body.text != text)
+            body.text = text;
+    }
+
+    internal static bool IsOpenPage(MenuPage? native) => native && PageState.GetValue(native) is not
+        (MenuPage.PageState.Closing or MenuPage.PageState.Closed);
+
+    internal static void ClosePage(MenuPage? native)
+    {
+        if (!IsOpenPage(native) || !MenuManager.instance)
+            return;
+        MenuManager.instance.PageReactivatePageUnderThisPage(native!);
+        native!.PageStateSet(MenuPage.PageState.Closing);
+    }
+
+    public void Close()
+    {
+        ClosePage(joinPage);
+        ClosePage(page);
+        joinPage = null;
+        paste = null;
+        joinHelp = null;
+        page = null;
+        showSearchConsent = false;
+    }
+
+    private void RemoveLobbyEntry()
+    {
+        if (lobbyEntry)
+            UnityEngine.Object.Destroy(lobbyEntry.gameObject);
+        lobbyEntry = null;
+    }
+
+    public void Dispose()
+    {
+        Close();
+        RemoveLobbyEntry();
+    }
+
+    private static FieldInfo Field<T>(string name) => AccessTools.DeclaredField(typeof(T), name);
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RepoManaged>$(RepoGameDirectory)/REPO_Data/Managed</RepoManaged>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Rivals.Rules/Rivals.Rules.csproj" />
+    <ProjectReference Include="../../src/Rivals.DiscoveryHost/Rivals.DiscoveryHost.csproj" />
+    <Compile Include="../../src/Rivals.Plugin/ProbeTargets.cs" Link="ProbeTargets.cs" />
+    <Compile Include="../../src/Rivals.Plugin/PhotonRoomContract.cs" Link="PhotonRoomContract.cs" />
+    <Compile Include="../../src/Rivals.Plugin/InternetJoinFeedback.cs" Link="InternetJoinFeedback.cs" />
+    <Compile Include="../../src/Rivals.Plugin/LocalDiscoveryBridge.cs" Link="LocalDiscoveryBridge.cs" />
+    <Reference Include="Mono.Cecil" HintPath="$(RepoLoaderCore)/Mono.Cecil.dll" />
+    <Reference Include="PhotonRealtime" HintPath="$(RepoManaged)/PhotonRealtime.dll" Private="false" />
+    <Reference Include="Photon3Unity3D" HintPath="$(RepoManaged)/Photon3Unity3D.dll" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,360 @@
+using System.Collections.ObjectModel;
+
+namespace Rivals.Rules;
+
+public readonly record struct CrewQuota(int Points, int PerPoint)
+{
+    public bool Valid => Points is > 0 and <= 32 && PerPoint is > 0 and <= 10_000_000;
+    public int Total => checked(Points * PerPoint);
+
+    public static CrewQuota FromStock(int points, int roundGoal) =>
+        points is > 0 and <= 32 && roundGoal > 0 ? new CrewQuota(points, roundGoal / points) : default;
+}
+
+public readonly record struct ExtractionPosition(int X, int Y, int Z)
+{
+    internal long DistanceSquared(ExtractionPosition other)
+    {
+        var x = (long)X - other.X;
+        var y = (long)Y - other.Y;
+        var z = (long)Z - other.Z;
+        return x * x + y * y + z * z;
+    }
+
+    internal bool Valid => Math.Abs((long)X) <= 1_000_000 && Math.Abs((long)Y) <= 1_000_000 && Math.Abs((long)Z) <= 1_000_000;
+}
+
+public readonly record struct CrewExtractionOrigin(Guid Crew, CrewQuota Quota, ExtractionPosition Door);
+public readonly record struct ExtractionSite(int View, ExtractionPosition Position);
+public readonly record struct CrewExtractionPoint(int View, Guid Crew, int Goal);
+
+public sealed class CrewExtractionPlan
+{
+    private CrewExtractionPlan(Dictionary<Guid, CrewQuota> quotas, Dictionary<int, CrewExtractionPoint> points,
+        IReadOnlyDictionary<Guid, int>? openingPoints)
+    {
+        Quotas = new ReadOnlyDictionary<Guid, CrewQuota>(quotas);
+        Points = new ReadOnlyDictionary<int, CrewExtractionPoint>(points);
+        OpeningPoints = new ReadOnlyDictionary<Guid, int>(openingPoints is null
+            ? points.Values.GroupBy(point => point.Crew).ToDictionary(crew => crew.Key, crew => crew.Min(point => point.View))
+            : new Dictionary<Guid, int>(openingPoints));
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        writer.Write(quotas.Count);
+        foreach (var (crew, quota) in quotas.OrderBy(pair => pair.Key))
+        {
+            writer.Write(crew.ToByteArray());
+            writer.Write(quota.Points);
+            writer.Write(quota.PerPoint);
+            writer.Write(OpeningPoints[crew]);
+        }
+        foreach (var (view, point) in points.OrderBy(pair => pair.Key))
+        {
+            writer.Write(view);
+            writer.Write(point.Crew.ToByteArray());
+        }
+        writer.Flush();
+        bytes.Position = 0;
+        Digest = RunSaveStamp.Digest(bytes);
+    }
+
+    public IReadOnlyDictionary<Guid, CrewQuota> Quotas { get; }
+    public IReadOnlyDictionary<int, CrewExtractionPoint> Points { get; }
+    public IReadOnlyDictionary<Guid, int> OpeningPoints { get; }
+    public string Digest { get; }
+
+    public static CrewExtractionPlan? Assign(IEnumerable<CrewExtractionOrigin> origins, IEnumerable<ExtractionSite> locations,
+        Func<CrewExtractionOrigin, ExtractionSite, long?>? routeCost = null,
+        IReadOnlyDictionary<Guid, int>? openingPoints = null)
+    {
+        var crews = origins.OrderBy(origin => origin.Crew).ToArray();
+        var sites = locations.OrderBy(site => site.View).ToArray();
+        if (crews.Length != 2 || crews.Any(crew => crew.Crew == Guid.Empty || !crew.Quota.Valid || !crew.Door.Valid) ||
+            crews[0].Crew == crews[1].Crew || sites.Length < crews.Sum(crew => crew.Quota.Points) ||
+            sites.Any(site => site.View <= 0 || !site.Position.Valid) || sites.Select(site => site.View).Distinct().Count() != sites.Length)
+            return null;
+
+        routeCost ??= (crew, site) => site.Position.DistanceSquared(crew.Door);
+        var openingOwners = new Dictionary<int, Guid>();
+        if (openingPoints is not null)
+        {
+            if (!openingPoints.Keys.ToHashSet().SetEquals(crews.Select(crew => crew.Crew)))
+                return null;
+            foreach (var (crew, view) in openingPoints)
+                if (!sites.Any(site => site.View == view) || !openingOwners.TryAdd(view, crew))
+                    return null;
+        }
+        var requiredA = crews[0].Quota.Points;
+        var requiredB = crews[1].Quota.Points;
+        var best = new long[sites.Length + 1, requiredA + 1, requiredB + 1];
+        var choice = new byte[sites.Length, requiredA + 1, requiredB + 1];
+        for (var a = 0; a <= requiredA; a++)
+            for (var b = 0; b <= requiredB; b++)
+                best[sites.Length, a, b] = a == 0 && b == 0 ? 0 : long.MaxValue;
+
+        for (var i = sites.Length - 1; i >= 0; i--)
+        {
+            var reserved = openingOwners.TryGetValue(sites[i].View, out var owner);
+            var costA = !reserved || owner == crews[0].Crew ? routeCost(crews[0], sites[i]) : null;
+            var costB = !reserved || owner == crews[1].Crew ? routeCost(crews[1], sites[i]) : null;
+            for (var a = 0; a <= requiredA; a++)
+            {
+                for (var b = 0; b <= requiredB; b++)
+                {
+                    // Each point can go to just one crew. A point accessible to both may
+                    // have to go to the crew with fewer alternatives.
+                    var skip = reserved ? long.MaxValue : best[i + 1, a, b];
+                    var useA = a > 0 ? WithRoute(costA, best[i + 1, a - 1, b]) : long.MaxValue;
+                    var useB = b > 0 ? WithRoute(costB, best[i + 1, a, b - 1]) : long.MaxValue;
+                    var lowest = Math.Min(skip, Math.Min(useA, useB));
+                    best[i, a, b] = lowest;
+                    choice[i, a, b] = lowest == long.MaxValue ? (byte)0 : lowest == useA ? (byte)1 : lowest == useB ? (byte)2 : (byte)0;
+                }
+            }
+        }
+
+        if (best[0, requiredA, requiredB] == long.MaxValue)
+            return null;
+        var points = new Dictionary<int, CrewExtractionPoint>();
+        for (var i = 0; i < sites.Length; i++)
+        {
+            var assignment = choice[i, requiredA, requiredB];
+            if (assignment == 0)
+                continue;
+            var crew = crews[assignment - 1];
+            var view = sites[i].View;
+            points.Add(view, new CrewExtractionPoint(view, crew.Crew, crew.Quota.PerPoint));
+            if (assignment == 1)
+                requiredA--;
+            else
+                requiredB--;
+        }
+        return new CrewExtractionPlan(crews.ToDictionary(crew => crew.Crew, crew => crew.Quota), points, openingPoints);
+    }
+
+    private static long WithRoute(long? cost, long remainder) => cost is >= 0 && remainder < long.MaxValue - cost.Value
+        ? remainder + cost.Value : long.MaxValue;
+
+    public static bool CanFundBoth(IEnumerable<CrewQuota> quotas, IEnumerable<int> startingLoot)
+    {
+        var crews = quotas.ToArray();
+        if (crews.Length != 2 || crews.Any(quota => !quota.Valid))
+            return false;
+        var first = crews.Min(quota => quota.Total);
+        var second = crews.Max(quota => quota.Total);
+        var loot = startingLoot.Where(value => value > 0).OrderBy(value => value).ToArray();
+        var upper = loot.Sum(value => (long)value) - second;
+        if (upper < first)
+            return false;
+
+        // Each crew can carry its own balance across the non-final pads as physical surplus.
+        // Find two disjoint loads before releasing the map so an indivisible item never funds both.
+        long sum = 0;
+        foreach (var value in loot)
+        {
+            sum += value;
+            if (sum >= first)
+            {
+                if (sum <= upper)
+                    return true;
+                break;
+            }
+        }
+        var reachable = new HashSet<long> { 0 };
+        foreach (var value in loot.Reverse())
+        {
+            foreach (var previous in reachable.ToArray())
+            {
+                var next = previous + value;
+                if (next >= first && next <= upper)
+                    return true;
+                if (next < first)
+                    reachable.Add(next);
+            }
+            if (reachable.Count > 50_000)
+                return false;
+        }
+        return false;
+    }
+}
+
+public enum CrewExtractionPhase : byte { Available, Open, Committing, Complete }
+public enum CrewExtractionAction : byte { Open = 1, Cancel, Sample, Reserve, Credit }
+public readonly record struct ExtractionLoot(int View, int Dollars, bool Container = false)
+{
+    public bool Valid => View > 0 && Dollars is > 0 and <= 100_000_000;
+}
+
+public readonly record struct CrewObjective(int Points, int Complete, int Quota, int Credited, int Banked,
+    int ActivePoint, int ActiveGoal, int VisibleHaul)
+{
+    public bool Ready => Points > 0 && Points == Complete;
+}
+
+public sealed class CrewExtractionLedger
+{
+    private sealed class Entry(CrewExtractionPoint point)
+    {
+        public CrewExtractionPoint Point { get; } = point;
+        public CrewExtractionPhase Phase { get; set; }
+        public int Sample { get; set; }
+        public ExtractionLoot[] Contents { get; set; } = Array.Empty<ExtractionLoot>();
+        public int Payout { get; set; }
+        public int Returned { get; set; }
+    }
+
+    private readonly CrewExtractionPlan plan;
+    private readonly IReadOnlyDictionary<Guid, Guid> crews;
+    private readonly Dictionary<int, Entry> entries;
+    private readonly Dictionary<Guid, CrewObjective> objectives;
+    private readonly HashSet<int> claims = new();
+    private readonly HashSet<int> usedSurplus = new();
+    public int Epoch { get; private set; } = 1;
+    public int Revision { get; private set; }
+    public Guid Authority { get; private set; }
+    public bool Settled => entries.Values.All(entry => entry.Phase != CrewExtractionPhase.Committing);
+    public string CheckpointDigest()
+    {
+        using var bytes = new MemoryStream();
+        using var writer = new BinaryWriter(bytes);
+        writer.Write(plan.Digest);
+        writer.Write(Epoch);
+        writer.Write(Revision);
+        foreach (var (view, entry) in entries.OrderBy(pair => pair.Key))
+        {
+            writer.Write(view);
+            writer.Write((byte)entry.Phase);
+            writer.Write(entry.Sample);
+            writer.Write(entry.Payout);
+            writer.Write(entry.Returned);
+            writer.Write(entry.Contents.Length);
+            foreach (var item in entry.Contents)
+            {
+                writer.Write(item.View);
+                writer.Write(item.Dollars);
+                writer.Write(item.Container);
+            }
+        }
+        foreach (var view in usedSurplus.OrderBy(id => id))
+            writer.Write(view);
+        writer.Flush();
+        bytes.Position = 0;
+        return RunSaveStamp.Digest(bytes);
+    }
+
+    public CrewExtractionLedger(CrewExtractionPlan plan, IReadOnlyDictionary<Guid, Guid> crews, Guid authority, bool openFirst = false)
+    {
+        if (!crews.ContainsKey(authority) || !plan.Quotas.Keys.ToHashSet().SetEquals(crews.Values))
+            throw new ArgumentException("The extraction ledger needs both crews and an authorized host.");
+        this.plan = plan;
+        this.crews = new Dictionary<Guid, Guid>(crews);
+        Authority = authority;
+        entries = plan.Points.ToDictionary(pair => pair.Key, pair => new Entry(pair.Value));
+        if (openFirst)
+            foreach (var first in plan.OpeningPoints.Values)
+                entries[first].Phase = CrewExtractionPhase.Open;
+        objectives = plan.Quotas.ToDictionary(pair => pair.Key, pair => Project(pair.Key, pair.Value));
+    }
+
+    public bool Promote(Guid successor, int epoch)
+    {
+        if (!Settled || successor == Authority || !crews.ContainsKey(successor) || epoch != Epoch + 1)
+            return false;
+        Authority = successor;
+        Epoch = epoch;
+        return true;
+    }
+
+    public CrewExtractionPhase Phase(int view) => entries[view].Phase;
+    public bool Claimed(int view) => claims.Contains(view);
+    public CrewSettlement? Settlement(OriginBoundary origin, Departure departure)
+    {
+        var objective = Objective(origin.Party);
+        if (!Settled || (!departure.CrewLost && !objective.Ready) || !origin.Quota.Valid || origin.Quota.Total != objective.Quota ||
+            departure.Epoch != Epoch || departure.Phase != DeparturePhase.Transition ||
+            departure.Pending.Count != 0 || !crews.TryGetValue(origin.SaveAuthority, out var owner) || owner != origin.Party ||
+            !departure.TravelRoster.ToHashSet().SetEquals(crews.Where(pair => pair.Value == origin.Party).Select(pair => pair.Key)))
+            return null;
+        if (departure.CrewLost)
+            return new CrewSettlement(departure.Key.Encounter, origin.Party, origin.OriginRun, departure.Key.Attempt,
+                Epoch, Revision, objective.Quota, 0, 0, CheckpointDigest(), CrewLost: true);
+        // Stock converts each individual payout to whole thousands before adding it to either stat.
+        var thousands = entries.Values.Where(entry => entry.Point.Crew == origin.Party).Sum(entry => entry.Payout / 1000);
+        return new CrewSettlement(departure.Key.Encounter, origin.Party, origin.OriginRun, departure.Key.Attempt,
+            Epoch, Revision, objective.Quota, objective.Banked, thousands, CheckpointDigest());
+    }
+    public bool CanControl(int view, Guid member) => entries.TryGetValue(view, out var entry) &&
+        crews.TryGetValue(member, out var crew) && crew == entry.Point.Crew;
+    public int Returned(int view) => entries[view].Returned;
+    public bool Consumed(int point, Func<ExtractionLoot, bool> confirmed) =>
+        entries.TryGetValue(point, out var entry) && entry.Phase == CrewExtractionPhase.Committing && entry.Contents.All(confirmed);
+
+    public bool CanCredit(int point, ExtractionLoot? bag) =>
+        entries.TryGetValue(point, out var entry) && entry.Phase == CrewExtractionPhase.Committing &&
+        (entry.Returned == 0 ? bag is null : bag is { Valid: true, Container: false } item &&
+            item.Dollars == entry.Returned && !claims.Contains(item.View) && !usedSurplus.Contains(item.View));
+
+    public CrewObjective Objective(Guid crew) => objectives.TryGetValue(crew, out var objective) ? objective : default;
+
+    private CrewObjective Project(Guid crew, CrewQuota quota)
+    {
+        var points = entries.Values.Where(entry => entry.Point.Crew == crew).ToArray();
+        var complete = points.Where(entry => entry.Phase == CrewExtractionPhase.Complete).ToArray();
+        var active = points.SingleOrDefault(entry => entry.Phase is CrewExtractionPhase.Open or CrewExtractionPhase.Committing);
+        return new CrewObjective(quota.Points, complete.Length, quota.Total, complete.Length * quota.PerPoint,
+            complete.Sum(entry => entry.Payout), active?.Point.View ?? 0, active?.Point.Goal ?? 0, active?.Sample ?? 0);
+    }
+
+    public bool Accept(Guid sender, CrewExtractionPacket packet)
+    {
+        if (sender != Authority || !packet.Valid || packet.Epoch != Epoch || packet.Sequence != Revision + 1 ||
+            !entries.TryGetValue(packet.Point, out var entry))
+            return false;
+
+        switch (packet.Action)
+        {
+            case CrewExtractionAction.Open when entry.Phase == CrewExtractionPhase.Available &&
+                CanControl(packet.Point, packet.Actor) && Objective(entry.Point.Crew).ActivePoint == 0:
+                entry.Phase = CrewExtractionPhase.Open;
+                break;
+            case CrewExtractionAction.Cancel when entry.Phase == CrewExtractionPhase.Open && CanControl(packet.Point, packet.Actor):
+                entry.Phase = CrewExtractionPhase.Available;
+                entry.Sample = 0;
+                break;
+            case CrewExtractionAction.Sample when entry.Phase == CrewExtractionPhase.Open:
+                entry.Sample = packet.Amount;
+                break;
+            case CrewExtractionAction.Reserve when entry.Phase == CrewExtractionPhase.Open:
+                var total = packet.Loot.Sum(item => (long)item.Dollars);
+                if (total < entry.Point.Goal || total > CrewExtractionPacket.MaximumHaul ||
+                    packet.Loot.Any(item => claims.Contains(item.View)))
+                    return false;
+                var objective = Objective(entry.Point.Crew);
+                var last = objective.Complete + 1 == objective.Points;
+                entry.Contents = packet.Loot.ToArray();
+                foreach (var item in entry.Contents)
+                    claims.Add(item.View);
+                entry.Sample = (int)total;
+                entry.Payout = last ? (int)total : entry.Point.Goal;
+                entry.Returned = (int)total - entry.Payout;
+                entry.Phase = CrewExtractionPhase.Committing;
+                break;
+            case CrewExtractionAction.Credit when entry.Phase == CrewExtractionPhase.Committing:
+                ExtractionLoot? bag = packet.Amount == 0 ? null : new ExtractionLoot(packet.SurplusView, packet.Amount);
+                if (!CanCredit(packet.Point, bag))
+                    return false;
+                if (bag is { } returned)
+                    usedSurplus.Add(returned.View);
+                foreach (var item in entry.Contents.Where(item => item.Container))
+                    claims.Remove(item.View);
+                entry.Phase = CrewExtractionPhase.Complete;
+                break;
+            default:
+                return false;
+        }
+        objectives[entry.Point.Crew] = Project(entry.Point.Crew, plan.Quotas[entry.Point.Crew]);
+        Revision = packet.Sequence;
+        return true;
+    }
+
+}
