@@ -97,6 +97,27 @@ internal static class ProbeTargets
     public static readonly ProbeTarget Wipe = new("RunManager", "AllPlayersDeadSet", "all_players_dead_sample", Bool);
     public static readonly ProbeTarget LeftBehind = new("TruckScreenText", "PlayerSelfDestruction", "truck_left_behind_sample");
 
+    public static readonly (ProbeTarget Method, int Calls)[] RunSaveRoots =
+    [
+        (new("StatsManager", "Start", "run_save_initialization"), 1),
+        (new("StatsManager", "SaveFileGetPlayerNames", "run_save_names", String, String), 1),
+        (new("StatsManager", "SaveFileGetTimePlayed", "run_save_time", String, String), 1),
+        (new("StatsManager", "SaveFileGetTeamName", "run_save_team", String, String), 1),
+        (new("StatsManager", "SaveFileGetRenamed", "run_save_rename_status", String, String), 1),
+        (new("StatsManager", "SaveFileGetDateAndTime", "run_save_date", String, String), 1),
+        (new("StatsManager", "SaveFileGetRunStat", "run_save_stats", String, String, String), 1),
+        (new("StatsManager", "SaveFileDelete", "run_save_delete", String), 1),
+        (new("StatsManager", "SaveGame", "run_save_write", String), 1),
+        (new("StatsManager", "LoadGame", "run_save_load", String, "System.Collections.Generic.List`1[System.String]"), 2),
+        (new("StatsManager+<SaveFileGetAllAsync>d__126", "MoveNext", "run_save_list"), 1),
+        (new("MenuElementSaveFile", "Update", "run_save_entry"), 1),
+        (new("MenuPageMain", "InitDebugSaveFile", "run_save_debug_initialize"), 1),
+        (new("MenuPageSaves", "OnRestoreSave", "run_save_restore"), 1),
+        (new("MenuPageSaves+<>c__DisplayClass62_0", "<OnRenameGame>b__0", "run_save_rename", String), 1),
+        (new("DebugCommandHandler", "ResetLevelProgress", "run_save_debug_reset"), 1),
+        (new("DebugCommandHandler", "<Start>b__56_16", "run_save_debug_location", Bool, "System.String[]"), 1)
+    ];
+
     public static readonly (string Type, string Name, string FieldType)[] ReadFields =
     [
         ("LevelGenerator", "ModulesReadyPlayers", Int),

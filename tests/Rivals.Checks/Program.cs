@@ -40,6 +40,7 @@ Check("D01/M2 stock truck: owner cargo, exact death/head evidence and all witnes
 Check("D05 stock truck: bounded wire events, ordered native reconciliation and conflict fencing", TruckChecks.ReplicaAndCodec);
 Check("M0: normalized synthetic runs stay distinct", CompareSyntheticRuns);
 Check("M0: trace limits and invariant numeric JSON", TraceLimits);
+Check("Test release: first-run save isolation, profile separation and restart", TestReleaseChecks.RunDirectories);
 Check("M1/N01: all-member private offer admission and actual room roster", PrivateOffers);
 Check("Encounter presentation: teammate and rival identities use the original private crews", TransferChecks.CrewVisibility);
 Check("M1 isolated: two-origin entry and non-host return", TransferChecks.NonHostReturnsFirst);
@@ -103,6 +104,7 @@ if (args.Length >= 2)
         ? AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(Path.GetFullPath(args[0]), name.Name + ".dll"))
         : null;
     Check("M0: exact hook metadata and packaged plugin entry point", () => VerifyMetadata(args[0], args[1]));
+    Check("Test release: packaged defaults and every pinned native run save route", () => TestReleaseChecks.PinnedRunPathsAndDefaults(args[0], args[1]));
     Check("E01 crew extraction: pinned stock generation, controls, value, HUD and map bindings", () => ExtractionChecks.NativeBindings(args[0], args[1]));
     Check("S01 run settlement: pinned native dictionary, codec, load and shop bindings", () => SettlementChecks.NativeBindings(args[0], args[1]));
     Check("I01/G01: pinned native gear, inventory, sizing and value unit bindings", () => LoadoutChecks.NativeBindings(args[0]));

@@ -73,7 +73,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             return null;
         if (!NativeOriginSaves.IsDisposableProfile())
         {
-            log.LogWarning("Rivals internet lobby disabled. The disposable Windows save profile needs RivalsDisposable.fixture alongside its saves folder.");
+            log.LogWarning("Rivals multiplayer needs the isolated test-save folder or a marked disposable profile.");
             return null;
         }
         var control = new InternetFixtureLaunch(preGameTimeout, queueTimeout, chance,

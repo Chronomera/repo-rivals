@@ -24,7 +24,8 @@ internal static class NativeOriginSaves
     internal const string LivesKey = "lives";
     internal const string SceneKey = "save level";
 
-    public static bool IsDisposableProfile() => File.Exists(Path.Combine(Application.persistentDataPath, Marker));
+    public static bool IsDisposableProfile() => StockRunSaveScope.ActiveRoot is not null ||
+        File.Exists(Path.Combine(Application.persistentDataPath, Marker));
 
     public static OriginCheckpoint? CaptureActiveOrigin(OriginParty party, Guid localSaveAuthority, Guid originRoom)
     {
@@ -227,7 +228,7 @@ internal static class NativeOriginSaves
     {
         if (!IsDisposableProfile() || !SafeSlot(slot))
             return null;
-        var profile = Application.persistentDataPath;
+        var profile = StockRunSaveScope.ActiveRoot ?? Application.persistentDataPath;
         var saves = Path.Combine(profile, "saves");
         var folder = Path.Combine(saves, slot);
         var path = Path.Combine(folder, slot + ".es3");

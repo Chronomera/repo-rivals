@@ -14,7 +14,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 {
     public const string Id = "repo.rivals";
     public const string Name = "R.E.P.O Rivals";
-    public const string Version = "0.1.34";
+    public const string Version = "0.1.35";
     private const string SupportedGame = "FD720445EA0F5912062E71C9CABC90CDB17D95576112E48A4758BAA29B5E878A";
     private const string SupportedUnity = "6000.3.28f1";
 
@@ -38,6 +38,8 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         var enabled = Config.Bind("Diagnostics", "ObserveStock", false,
             "Enable stock diagnostics for this process. Use a disposable private test profile. Restart to change.");
         var audit = Config.Bind("Fixture", "AuditTwoNativeSaves", false, "Read and independently reopen two stock saves in a disposable profile.");
+        var isolatedSaves = Config.Bind("Testing", "UseIsolatedTestSaves", true,
+            "Use this BepInEx profile's separate RivalsTestData/saves folder. Turn off only to use an existing disposable native save profile. Restart to change.");
         var debugMenu = Config.Bind("Testing", "EnableDebugMenu", false,
             "Enable the F8 solo simulation debug menu in a disposable profile. Restart the game after editing this setting.");
         var simulate = Config.Bind("Testing", "SimulateRivals", false, "Saved startup preference for F8 solo debugging. Requires EnableDebugMenu.");
@@ -70,10 +72,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
             "Leave blank for this build's public pool. Set off to hide Public rivals, or use a test coordinator URL. Restart after editing.");
         var a = Config.Bind("Fixture", "OriginSlotA", "", "Stock save slot for the first disposable run. Use only the folder name.");
         var b = Config.Bind("Fixture", "OriginSlotB", "", "Stock save slot for the second disposable run. Use only the folder name.");
-        var disposable = NativeOriginSaves.IsDisposableProfile();
-        if (!disposable && (debugMenu.Value || live.Value))
-            Logger.LogWarning("Rivals test modes require RivalsDisposable.fixture beside the Windows saves folder.");
-        if (!enabled.Value && !audit.Value && !disposable)
+        if (!enabled.Value && !audit.Value && !isolatedSaves.Value && !NativeOriginSaves.IsDisposableProfile())
             return;
 
         try
@@ -84,11 +83,18 @@ public sealed class RivalsPlugin : BaseUnityPlugin
                 return;
             }
 
+            if (isolatedSaves.Value)
+            {
+                StockRunSaveScope.Install(Paths.BepInExRootPath);
+                Logger.LogInfo($"Rivals test runs are stored in {Path.Combine(StockRunSaveScope.ActiveRoot!, "saves")}.");
+            }
+            var disposable = NativeOriginSaves.IsDisposableProfile();
+
             if (audit.Value)
             {
-                if (!NativeOriginSaves.IsDisposableProfile() || string.IsNullOrWhiteSpace(a.Value) || string.IsNullOrWhiteSpace(b.Value) ||
+                if (!disposable || string.IsNullOrWhiteSpace(a.Value) || string.IsNullOrWhiteSpace(b.Value) ||
                     string.Equals(a.Value, b.Value, StringComparison.OrdinalIgnoreCase))
-                    Logger.LogWarning("Native save audit requires the disposable profile marker and two distinct save slots.");
+                    Logger.LogWarning("Native save audit requires a Rivals test save folder and two distinct save slots.");
                 else
                     nativeAudit = (a.Value, b.Value);
             }
@@ -135,7 +141,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         {
             observer?.Dispose();
             observer = null;
-            Logger.LogWarning($"Stock diagnostics could not start ({error.GetType().Name}).");
+            Logger.LogWarning($"Rivals could not start ({error.GetType().Name}): {error.Message}");
         }
 
         void SaveTestSettings(SyntheticRivalOptions next)

@@ -1,6 +1,6 @@
 # R.E.P.O Rivals
 
-Version 0.1.34 is a test build for R.E.P.O. v0.5.4, Steam build `26893562`, Unity Mono `6000.3.28f1`. On a disposable profile, choose **Rivals multiplayer** in your private lobby or press **F7**. **Find rivals → Public rivals** uses the build's shared pool. It pairs crews with the same loaded mods and keeps matchmaking separate from the regular R.E.P.O. lobby. Lobby codes, Steam friends, and same-PC discovery are also available. See the [internet lobby guide](INTERNET_TEST.md) and the [local test guide](LOCAL_TEST.md).
+Version 0.1.35 is a test build for R.E.P.O. v0.5.4, Steam build `26893562`, Unity Mono `6000.3.28f1`. Install it and launch **Modded** to create the default configuration and a separate test save folder. Choose **Rivals multiplayer** in your private lobby or press **F7**. **Find rivals → Public rivals** uses the built-in pool to pair crews with the same loaded mods. See the [internet lobby guide](INTERNET_TEST.md) and the [local test guide](LOCAL_TEST.md).
 
 ## Build and stage
 
@@ -30,11 +30,11 @@ The `.rivals-run` files use the transport fixture format. The build also writes 
 
 ## Disposable private profile
 
-Use a separate Windows user or VM, a test game installation and authorized Steam test accounts with access to R.E.P.O. Turn off Steam Cloud for the game on those test accounts before generating saves. Start with a fresh private profile and only the pinned loader. Keep generated runs and diagnostic files under that test profile. The R.E.P.O. mod-manager profile separates plugins and their configuration. Windows user and Steam account isolation are also needed for game saves, preferences and Cloud state.
+Start with an isolated Rivals mod profile and the pinned loader. By default the preview routes campaign run reads and writes to `BepInEx/RivalsTestData/saves` in that mod profile. Use separate mod profiles for independent runs on one Windows account. Steam login and the game's normal settings are managed by Steam and the game.
 
 Copy the two DLLs from `BepInEx/plugins/R.E.P.O Rivals/` in the ZIP into the equivalent folder of the disposable profile. Boot once to create `BepInEx/config/repo.rivals.cfg`. To enable diagnostics, set `ObserveStock = true` under `[Diagnostics]` and restart. Look for `Stock diagnostics active` in the loader log. The plugin's NDJSON trace is written to `BepInEx/RivalsDiagnostics/`. Collect the Rivals trace files and your test notes. The general game and loader logs can contain account information.
 
-For the native audit, generate both stock saves through the game in the disposable profile. Put an empty `RivalsDisposable.fixture` marker in that profile's Unity persistent data directory, alongside `saves`. In `[Fixture]`, set `AuditTwoNativeSaves = true` and set `OriginSlotA` and `OriginSlotB` to the two stock save folder names. Restart. The audit calls the stock read-only getters for level, balance, haul and lives, and checks the complete save bytes before and after each read. It reports the four values and whether both reopens agreed. Use the stock save menu in the disposable profile for trials that need to load a save into gameplay.
+For the native audit, generate two runs through the stock save menu in the Rivals profile. In `[Fixture]`, set `AuditTwoNativeSaves = true` and set `OriginSlotA` and `OriginSlotB` to those folder names. Restart. The audit calls the stock read-only getters for level, balance, haul and lives, and checks the complete save bytes before and after each read. It reports the four values and whether both reopens agreed.
 
 ## Disposable private mission trial
 

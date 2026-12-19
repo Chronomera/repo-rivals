@@ -1,12 +1,13 @@
 # R.E.P.O Rivals internet test
 
-Rivals **0.1.34** uses Steam Datagram Relay to exchange private invitations and readiness between PCs. Each player uses their own Steam account and copy of R.E.P.O. The game uses its existing Photon connection for the shared mission. **Public rivals** uses the shared coordinator built into the release package. [Local automatic discovery trial](LOCAL_TEST.md#automatic-local-discovery).
+Rivals **0.1.35** uses Steam Datagram Relay to exchange private invitations and readiness between PCs. Each player uses their own Steam account and copy of R.E.P.O. The game uses its existing Photon connection for the shared mission. **Public rivals** uses the shared coordinator built into the release package. [Local automatic discovery trial](LOCAL_TEST.md#automatic-local-discovery).
 
 ## Install on both PCs
 
-1. Use R.E.P.O. Steam build `26893562` with BepInExPack `5.4.2305`. In Thunderstore Mod Manager, select your test profile and open **Settings → Browse profile folder**. Replace the previous Rivals DLLs if present, then copy the ZIP's `BepInEx/plugins/R.E.P.O Rivals/` folder into the same path in the Thunderstore profile. For this preview, use a disposable test profile with Steam Cloud disabled and a throwaway save.
-2. Put an empty file named `RivalsDisposable.fixture` next to the game's `saves` folder in the disposable Windows account. The usual location is `%USERPROFILE%\AppData\LocalLow\semiwork\REPO`. Thunderstore profiles for the same Windows user share this save directory. Use a separate Windows user or VM when your regular account contains saves you want to keep.
-3. Launch with **Modded**. For an internet-only test, leave `PrivateInvitationDirectory` and `LocalLobbyCode` blank if you previously configured a shared folder. The solo debug menu can stay off.
+1. Use R.E.P.O. Steam build `26893562` with BepInExPack `5.4.2305`. Import the ZIP into a Thunderstore test profile. To install manually, select **Settings → Browse profile folder** and copy the ZIP's `BepInEx/plugins/R.E.P.O Rivals/` folder into the same path in the profile, replacing any earlier Rivals DLLs.
+2. Launch with **Modded**. The configuration and an empty test save list are created automatically. Test runs are stored in `BepInEx/RivalsTestData/saves` within that mod profile. Create a fresh test run on each PC.
+
+Earlier preview runs remain in the disposable profile where they were created. Testers who explicitly marked a Windows save folder with `RivalsDisposable.fixture` can use those runs by setting `UseIsolatedTestSaves = false` under `[Testing]` and restarting. Use this option on the disposable account originally used for the fixture.
 
 ## Public rivals preview
 
@@ -23,7 +24,7 @@ For a local operator trial, run `dotnet ./Rivals.DiscoveryHost.dll` from the sep
 ## Find Steam friends without exchanging codes
 
 1. Add each other as Steam friends and confirm you can see each other playing R.E.P.O. Use one private stock lobby per PC, each with just its owner present. Use the same Rivals build and Photon region.
-2. In each lobby, open **Rivals multiplayer → Find rivals → Start search**. With a coordinator configured, choose **Steam friends** instead. The consent covers the next mission. The panel shows when a compatible Steam friend is searching. Closing the panel keeps searching. Use **Stop searching** to cancel before the transfer is accepted.
+2. In each lobby, open **Rivals multiplayer → Find rivals → Steam friends**. If Public rivals is disabled, choose **Start search**. The consent covers the next mission. The panel shows when a compatible Steam friend is searching. Closing the panel keeps searching. Use **Stop searching** to cancel before the transfer is accepted.
 3. Press **Start Game** on each PC within 60 seconds of each other. For later missions, opt in again in truck staging and launch within 10 seconds of each other. The earlier launch gets host priority using the PCs' system clocks. Allow time within the window for Steam discovery and relay setup.
 4. Confirm that each crew stays with its original private lobby while staging. Both original missions generate and the existing save checks run before either crew can enter the shared map. If discovery, the relay or readiness fails, check that both stock runs continue independently.
 
