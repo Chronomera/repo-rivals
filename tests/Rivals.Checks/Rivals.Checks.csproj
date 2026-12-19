@@ -11,6 +11,7 @@
     <Compile Include="../../src/Rivals.Plugin/PhotonRoomContract.cs" Link="PhotonRoomContract.cs" />
     <Compile Include="../../src/Rivals.Plugin/InternetJoinFeedback.cs" Link="InternetJoinFeedback.cs" />
     <Compile Include="../../src/Rivals.Plugin/LocalDiscoveryBridge.cs" Link="LocalDiscoveryBridge.cs" />
+    <Compile Include="../../src/Rivals.Plugin/MissionCrewRecap.cs" Link="MissionCrewRecap.cs" />
     <Reference Include="Mono.Cecil" HintPath="$(RepoLoaderCore)/Mono.Cecil.dll" />
     <Reference Include="PhotonRealtime" HintPath="$(RepoManaged)/PhotonRealtime.dll" Private="false" />
     <Reference Include="Photon3Unity3D" HintPath="$(RepoManaged)/Photon3Unity3D.dll" Private="false" />

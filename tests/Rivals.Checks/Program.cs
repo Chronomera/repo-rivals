@@ -96,6 +96,7 @@ Check("G01 layout fixtures: optimal reachable extraction allocation across 128 s
 Check("E01 crew extraction: simultaneous pads, theft window, box reuse and physical surplus receipts", ExtractionChecks.Settlement);
 Check("E01/N02 crew extraction: bounded ordered replication and checkpoint continuity", ExtractionChecks.Replication);
 Check("M2 survivor world: same damaged valuable, grip and moving enemy under the successor", MissionChecks.SurvivorWitness);
+Check("Mission recap: both departure orders report the original crew sizes", MissionRecap);
 Check("M1 callback fixture: automated transport-only round trip with both saves verified", CallbackChecks.ParkedTransport);
 
 if (args.Length >= 2)
@@ -135,6 +136,23 @@ static void Check(string name, Action test)
 static void Require(bool test, string detail)
 {
     if (!test) throw new InvalidOperationException(detail);
+}
+
+static void MissionRecap()
+{
+    var firstCrew = Guid.NewGuid();
+    var secondCrew = Guid.NewGuid();
+    var solo = Guid.NewGuid();
+    var pairLead = Guid.NewGuid();
+    var partner = Guid.NewGuid();
+    var original = new Dictionary<Guid, Guid> { [solo] = firstCrew, [pairLead] = secondCrew, [partner] = secondCrew };
+    var soloRecap = Rivals.Plugin.MissionCrewRecap.Capture(original, solo);
+    var pairRecap = Rivals.Plugin.MissionCrewRecap.Capture(original, pairLead);
+
+    original.Remove(solo); // Only the pair is still in the shared room.
+    Require(soloRecap.SequenceEqual(["2 crews", "Your crew  /  1 player", "Rival crew  /  2 players"]) &&
+        pairRecap.SequenceEqual(["2 crews", "Your crew  /  2 players", "Rival crew  /  1 player"]),
+        "Each crew must see its own size first and still count all crews that shared the mission.");
 }
 
 static void LatchAndOccupancy()

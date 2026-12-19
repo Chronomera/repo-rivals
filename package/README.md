@@ -4,6 +4,8 @@ Separate private crews can meet in one R.E.P.O. mission. Each crew gets its own 
 
 ## Experimental preview
 
+**Experimental test release.** The automated checks pass. Live multiplayer across separate crews, including matchmaking, shared missions, truck departures and save recovery, still needs end-to-end playtesting. Use the separate Rivals test saves. Please report bugs, balance feedback and playtest results on [GitHub Issues](https://github.com/Chronomera/repo-rivals/issues).
+
 Install the ZIP with BepInExPack `5.4.2305` and launch **Modded**. This test release supports R.E.P.O. v0.5.4 on Steam build `26893562`. Rivals creates its configuration and a fresh set of test save slots automatically. The test runs live under `BepInEx/RivalsTestData/saves` in that mod profile. Launch vanilla for the regular game save list.
 
 ## Find a rival crew
@@ -14,4 +16,6 @@ Install the ZIP with BepInExPack `5.4.2305` and launch **Modded**. This test rel
 
 If your crew goes down while a rival is still alive, open **Esc → Vote surrender** or press **F9**. The 30-second countdown starts at 50 percent. You can retract your vote, and unanimity is immediate. A revive cancels that crew's vote. The other crew keeps playing, with a verified host handoff if the surrendered crew held the shared mission's host role.
 
-The automated tests cover save routing, the coordinator, vote rules, and simulated host handoff. The first in-game save, shared Unity play, and native save recovery with real peers still need a playtest. Use the included `INTERNET_TEST.md` and `LOCAL_TEST.md` for test cases and optional settings.
+When a rival crew leaves the shared mission, the top-right HUD shows **Rival crew left**. As your own crew leaves, **Last map** shows how many crews started the mission and the number of players in each. The recap clears before the next scene.
+
+Use the included `INTERNET_TEST.md` and `LOCAL_TEST.md` for test cases and optional settings.

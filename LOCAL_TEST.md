@@ -4,7 +4,7 @@ For one PC and one Steam account, use the configurable synthetic rivals test des
 
 ## Synthetic rivals
 
-Install **R.E.P.O Rivals 0.1.35** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`.
+Install **R.E.P.O Rivals 0.1.36** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`.
 
 ```ini
 [Testing]
@@ -44,7 +44,7 @@ The local queue stores short-lived ticket IDs, compatibility digests, region, an
 
 ## Shared-folder gameplay test
 
-Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.35` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
+Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.36` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
 
 ## Set up the pair
 
@@ -88,6 +88,7 @@ Launch from staging again for a test with `EncounterChancePercent = 0` or with m
 - [ ] Rescue a member while their crew has an active surrender vote. The dialog and countdown should close as soon as the player revives. If the entire crew goes down again, open the dialog and confirm it starts with zero votes and no countdown.
 - [ ] Surrender the shared mission's host crew, then repeat with the other crew surrendering first. The surviving crew stays in the same map with its extraction progress and world state. A surviving player takes over host duties before a surrendered host leaves. The surrendered crew enters its own stock arena without advancing its run.
 - [ ] With two clients, keep the surviving rival out of the departing truck. Try the host's crew leaving first, then the other crew leaving first. The survivor should keep the same map and be able to finish their run.
+- [ ] In both departure orders, look at the top-right corner. The remaining crew should see **Rival crew left** once. Each crew should see **Last map** when leaving, including the original crew sizes after the first crew is gone. Try surrender too and confirm the notices clear before the shop, staging or private arena appears.
 - [ ] With an optional third client, put two players in one crew. Leave one of them alive inside the other crew's truck as its door closes, and keep their teammate outside. Check that the stowaway's death and recoverable drops resolve before the truck leaves. The outside player should survive and keep using the same world.
 - [ ] Leave a borrowed gun behind and use it after its owner has left. Reopen both disposable saves after the second return. Only the gear's original run should retain its saved ownership.
 - [ ] Check the returning crew's balance, level, health, and gear after reopening its disposable save. Compare the other crew's run. Repeat the baseline with the mod disabled.

@@ -1,7 +1,7 @@
 {
   "name": "Rivals",
-  "version_number": "0.1.35",
-  "website_url": "",
+  "version_number": "0.1.36",
+  "website_url": "https://github.com/Chronomera/repo-rivals",
   "description": "Meet rival crews in shared R.E.P.O. missions while keeping separate private runs. Test release with isolated test saves and built-in matchmaking.",
   "dependencies": ["BepInEx-BepInExPack-5.4.2305"]
 }

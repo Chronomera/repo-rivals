@@ -120,6 +120,7 @@ try {
         "$plugins/Rivals.dll" = $plugin
         "$plugins/Rivals.Rules.dll" = Join-Path $build 'Rivals.Rules.dll'
         'README.md' = Join-Path $script:RepoRoot 'package/README.md'
+        'CHANGELOG.md' = Join-Path $script:RepoRoot 'CHANGELOG.md'
         'LOCAL_TEST.md' = Join-Path $script:RepoRoot 'LOCAL_TEST.md'
         'INTERNET_TEST.md' = Join-Path $script:RepoRoot 'INTERNET_TEST.md'
         'manifest.json' = Join-Path $script:RepoRoot 'package/manifest.json'

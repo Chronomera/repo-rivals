@@ -1,6 +1,6 @@
 # R.E.P.O Rivals internet test
 
-Rivals **0.1.35** uses Steam Datagram Relay to exchange private invitations and readiness between PCs. Each player uses their own Steam account and copy of R.E.P.O. The game uses its existing Photon connection for the shared mission. **Public rivals** uses the shared coordinator built into the release package. [Local automatic discovery trial](LOCAL_TEST.md#automatic-local-discovery).
+Rivals **0.1.36** uses Steam Datagram Relay to exchange private invitations and readiness between PCs. Each player uses their own Steam account and copy of R.E.P.O. The game uses its existing Photon connection for the shared mission. **Public rivals** uses the shared coordinator built into the release package. [Local automatic discovery trial](LOCAL_TEST.md#automatic-local-discovery).
 
 ## Install on both PCs
 

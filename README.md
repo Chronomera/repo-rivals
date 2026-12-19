@@ -1,6 +1,8 @@
 # R.E.P.O Rivals
 
-Version 0.1.35 is a test build for R.E.P.O. v0.5.4, Steam build `26893562`, Unity Mono `6000.3.28f1`. Install it and launch **Modded** to create the default configuration and a separate test save folder. Choose **Rivals multiplayer** in your private lobby or press **F7**. **Find rivals → Public rivals** uses the built-in pool to pair crews with the same loaded mods. See the [internet lobby guide](INTERNET_TEST.md) and the [local test guide](LOCAL_TEST.md).
+Version 0.1.36 is a test build for R.E.P.O. v0.5.4, Steam build `26893562`, Unity Mono `6000.3.28f1`. Install it and launch **Modded** to create the default configuration and a separate test save folder. Choose **Rivals multiplayer** in your private lobby or press **F7**. **Find rivals → Public rivals** uses the built-in pool to pair crews with the same loaded mods. See the [internet lobby guide](INTERNET_TEST.md) and the [local test guide](LOCAL_TEST.md).
+
+**Experimental test release.** The automated checks pass. Live multiplayer across separate crews, including matchmaking, shared missions, truck departures and save recovery, still needs end-to-end playtesting. Use the separate Rivals test saves. Please report bugs, balance feedback and playtest results on [GitHub Issues](https://github.com/Chronomera/repo-rivals/issues).
 
 ## Build and stage
 

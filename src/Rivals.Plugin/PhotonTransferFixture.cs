@@ -52,6 +52,8 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
     private CrewSettlement? returningSettlement;
     private CrewLoadoutChanges? returningLoadout;
     private StockOriginContinuation? continuation;
+    private (Scene Scene, string[] Lines)? missionRecap;
+    private MissionDepartureHud? departureNotice;
     private readonly StockMissionSpec originMission;
     private DateTimeOffset nextTick;
     private bool reportedShared;
@@ -356,6 +358,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         var boundMission = mission;
         world = new StockWorldContinuity(expected, room, map, layout, fence.LocalMember, roster, avatars,
             () => boundMission.Layout(avatars) is { } current ? CombinedLayout(current, crewExtraction.LayoutDigest + gearLayout) : null, log);
+        missionRecap = (scene, MissionCrewRecap.Capture(crewByMember, fence.LocalMember));
         log.LogInfo("The shared mission bound both truck entrances and crew extraction quotas.");
         return true;
     }
@@ -705,6 +708,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         var map = plan.Checkpoint.MapInstance;
         world = new StockWorldContinuity(expected, room, map, layout, fence.LocalMember, remaining, avatars,
             () => inProgress.Layout(avatars) is { } current ? CombinedLayout(current, crewLayout) : null, log);
+        ShowDepartureNotice(ownCrew: false);
         log.LogInfo("The remaining crew can complete its own departure from the same mission.");
     }
 
@@ -731,9 +735,42 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         return actors is null || master == Guid.Empty ? null : new PrivateRoomView(arrival, master, actors.Keys.ToArray(), room.IsOpen);
     }
 
-    public bool Leave() => PhotonNetwork.CurrentRoom is { } origin &&
-        (transfer.RouteOf(fence.LocalMember) != MemberRoute.LeavingOrigin || StockMissionBootstrap.InGeneratedStockMission()) &&
-        PhotonGameTransport.TryLeaveBoundRoom(fence, origin);
+    public bool Leave()
+    {
+        var route = transfer.RouteOf(fence.LocalMember);
+        if (PhotonNetwork.CurrentRoom is not { } origin ||
+            route == MemberRoute.LeavingOrigin && !StockMissionBootstrap.InGeneratedStockMission() ||
+            !PhotonGameTransport.TryLeaveBoundRoom(fence, origin))
+            return false;
+
+        if (route == MemberRoute.LeavingEncounter)
+            ShowDepartureNotice(ownCrew: true);
+        return true;
+    }
+
+    private void ShowDepartureNotice(bool ownCrew)
+    {
+        if (!missionQuorum.Released || flow.MissionRecovery || missionRecap is not { } recap)
+            return;
+        try
+        {
+            ClearDepartureNotice();
+            departureNotice = ownCrew
+                ? MissionDepartureHud.Show(recap.Scene, "LAST MAP", recap.Lines, 9f)
+                : MissionDepartureHud.Show(recap.Scene, "RIVAL CREW LEFT", Array.Empty<string>(), 5f);
+        }
+        catch (Exception error)
+        {
+            log.LogWarning($"The mission departure notice could not open ({error.GetType().Name}).");
+        }
+    }
+
+    private void ClearDepartureNotice()
+    {
+        if (departureNotice)
+            departureNotice!.Dismiss();
+        departureNotice = null;
+    }
     public bool Submit(RoomLeg leg, DateTimeOffset now) => (leg.Room != transfer.EncounterRoom || StockMissionBootstrap.InGeneratedStockMission()) &&
         PhotonGameTransport.TrySubmitRoomLeg(fence, leg, identities, now);
     public bool Seal(PrivateRoom expected) => expected == transfer.EncounterRoom
@@ -850,6 +887,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         flow.RoomRequestFailed(RoomMove.Create, missingNamedRoom: false, DateTimeOffset.UtcNow);
     public void OnDisconnected(DisconnectCause cause)
     {
+        ClearDepartureNotice();
         ClearStockTruck();
         flow.Disconnected();
     }
@@ -915,6 +953,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
 
     public void Dispose()
     {
+        ClearDepartureNotice();
         ClearStockTruck();
         continuation?.Dispose();
         PhotonNetwork.RemoveCallbackTarget(this);
