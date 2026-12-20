@@ -4,7 +4,7 @@ For one PC and one Steam account, use the configurable synthetic rivals test des
 
 ## Synthetic rivals
 
-Install **R.E.P.O Rivals 0.1.36** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`.
+Install **R.E.P.O Rivals 0.1.41** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`.
 
 ```ini
 [Testing]
@@ -44,7 +44,7 @@ The local queue stores short-lived ticket IDs, compatibility digests, region, an
 
 ## Shared-folder gameplay test
 
-Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.36` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
+Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.41` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
 
 ## Set up the pair
 

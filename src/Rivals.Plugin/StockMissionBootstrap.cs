@@ -151,6 +151,7 @@ internal sealed class StockMissionBootstrap : IDisposable
                 prefix: new HarmonyMethod(typeof(StockMissionBootstrap), nameof(HoldMovement)));
             mission.harmony.Patch(AccessTools.DeclaredMethod(typeof(PhysGrabber), "GrabInputActiveGet"),
                 prefix: new HarmonyMethod(typeof(StockMissionBootstrap), nameof(HoldGrab)));
+            CrewCartControl.Install(mission.harmony);
             active = mission;
             // The shared mission uses an agreed in-memory settings preset. The stock
             // origin save and dictionary transmission remain under the transfer fence.

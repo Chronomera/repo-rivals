@@ -1,21 +1,44 @@
 # R.E.P.O Rivals
 
-Separate private crews can meet in one R.E.P.O. mission. Each crew gets its own truck, extraction points, quota, and run progression. Rival crews can compete for loot, fight, or help each other.
+Two crews can loot the same building in separate R.E.P.O. runs. Each crew brings its own truck, extractors, quota, and save. Help the other crew haul valuables, race them to the good loot, or fight over it.
 
-## Experimental preview
+## Get started
 
-**Experimental test release.** The automated checks pass. Live multiplayer across separate crews, including matchmaking, shared missions, truck departures and save recovery, still needs end-to-end playtesting. Use the separate Rivals test saves. Please report bugs, balance feedback and playtest results on [GitHub Issues](https://github.com/Chronomera/repo-rivals/issues).
+1. In **Thunderstore Mod Manager**, select **R.E.P.O.** and install **Rivals** by **Mana_Engine**. The manager installs BepInExPack with it.
+2. Everyone playing needs **Rivals and the same other mods and versions**. Launch with **Modded**.
+3. Each crew makes **its own private lobby**. Open **Rivals multiplayer** in that lobby, or press **F7**.
 
-Install the ZIP with BepInExPack `5.4.2305` and launch **Modded**. This test release supports R.E.P.O. v0.5.4 on Steam build `26893562`. Rivals creates its configuration and a fresh set of test save slots automatically. The test runs live under `BepInEx/RivalsTestData/saves` in that mod profile. Launch vanilla for the regular game save list.
+## Find another crew
 
-## Find a rival crew
+| Who you want to meet | What to choose |
+| --- | --- |
+| Anyone | **Find rivals → Public rivals**. The built-in pool pairs two one-player crews with matching mods. |
+| Steam friends | **Find rivals → Steam friends**. Both players start searching from their own one-player lobbies. |
+| A specific crew | One crew chooses **Host a code → Copy code** and shares it privately. On the other crew, choose **Join a code → Paste code → Join**. Wait for **Both private crews are ready**. |
 
-1. Install the same mods and versions on both PCs. Launch **Modded** and start a fresh test run.
-2. Create your own private lobby. Choose **Rivals multiplayer → Find rivals → Public rivals** to search the built-in pool for one mission. **F7** opens the same menu. Public rivals pairs two solo crews on the same Photon region. Steam friend matching and private invite codes are also available.
-3. Start both missions within the queue window. The encounter chance defaults to 100% for eligible launches. The window is 60 seconds from the private lobby and 10 seconds from truck staging. Searches that miss the window continue the original mission.
+Start your missions close together. From **Start Game**, the first crew waits up to **60 seconds** by default. On later missions, search while you're in the truck before launch. The wait there is **10 seconds** by default. If the window runs out, you continue your own mission. Your regular lobbies stay private.
 
-If your crew goes down while a rival is still alive, open **Esc → Vote surrender** or press **F9**. The 30-second countdown starts at 50 percent. You can retract your vote, and unanimity is immediate. A revive cancels that crew's vote. The other crew keeps playing, with a verified host handoff if the surrendered crew held the shared mission's host role.
+Searching is for the **next mission**. Choose **Stop searching** to cancel.
 
-When a rival crew leaves the shared mission, the top-right HUD shows **Rival crew left**. As your own crew leaves, **Last map** shows how many crews started the mission and the number of players in each. The recap clears before the next scene.
+## In a shared mission
 
-Use the included `INTERNET_TEST.md` and `LOCAL_TEST.md` for test cases and optional settings.
+- **Follow your own objectives.** Your map and quota tracker show your crew’s extractors. Nearby rival equipment has an ownership warning. Carry your loot to your own pad for credit.
+- **Cart controls belong to their crew.** You can still grab and move a rival cart. The small **RIVAL CART** label identifies its powered handle.
+- **Leave in your own truck.** Once your crew finishes its quota, you can leave and progress your run. The other crew can keep playing.
+- **If your whole crew goes down**, you can wait for a rescue or open **Esc → Vote surrender**. You can retract your vote. Half the crew starts a 30-second countdown, everyone voting yes ends the run immediately, and a revive clears the vote.
+- **See who shared the map.** **Rival crew left** appears when the other crew leaves. The **Last map** recap shows the starting size of each crew as you leave.
+
+### Rival warnings
+
+**Rival truck**
+
+![The DO NOT ENTER warning across a rival truck doorway](https://raw.githubusercontent.com/Chronomera/repo-rivals/7605d75daf410560b51d4bea31fd79aef327a2b0/media/thunderstore/rival-truck.jpg)
+
+**Rival extractor**
+
+![The yellow RIVAL EXTRACTOR warning above a rival crew’s extraction pad](https://raw.githubusercontent.com/Chronomera/repo-rivals/7605d75daf410560b51d4bea31fd79aef327a2b0/media/thunderstore/rival-extractor.jpg)
+
+
+## Compatibility and feedback
+
+This preview targets **R.E.P.O. v0.5.4** on Steam build `26893562`. Live multiplayer still needs more playtesting. If something goes wrong, share your Rivals version, mod list, and what happened. [Report an issue on GitHub](https://github.com/Chronomera/repo-rivals/issues)

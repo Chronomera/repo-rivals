@@ -107,6 +107,7 @@ if (args.Length >= 2)
     Check("M0: exact hook metadata and packaged plugin entry point", () => VerifyMetadata(args[0], args[1]));
     Check("Test release: packaged defaults and every pinned native run save route", () => TestReleaseChecks.PinnedRunPathsAndDefaults(args[0], args[1]));
     Check("E01 crew extraction: pinned stock generation, controls, value, HUD and map bindings", () => ExtractionChecks.NativeBindings(args[0], args[1]));
+    Check("Crew carts: native grab path, owner-only powered steering and approach-facing warning", () => CartChecks.NativeBindings(args[0], args[1]));
     Check("S01 run settlement: pinned native dictionary, codec, load and shop bindings", () => SettlementChecks.NativeBindings(args[0], args[1]));
     Check("I01/G01: pinned native gear, inventory, sizing and value unit bindings", () => LoadoutChecks.NativeBindings(args[0]));
     Check("E04: installed stock healer, head rescue and arena bindings", () => CrewLifeChecks.PinnedStockBindings(args[0]));

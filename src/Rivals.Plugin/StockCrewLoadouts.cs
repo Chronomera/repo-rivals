@@ -197,6 +197,7 @@ internal sealed class StockCrewLoadouts(PrivateRoom expected, Guid local, IReadO
 
         avatars = players;
         trucks = seals;
+        BindCartControls(players);
         using var bytes = new MemoryStream();
         using var writer = new BinaryWriter(bytes);
         foreach (var item in items.Values)
@@ -210,6 +211,17 @@ internal sealed class StockCrewLoadouts(PrivateRoom expected, Guid local, IReadO
         bytes.Position = 0;
         LayoutDigest = RunSaveStamp.Digest(bytes);
         return true;
+    }
+
+    private void BindCartControls(IReadOnlyDictionary<Guid, PlayerAvatar> players)
+    {
+        foreach (var group in items.Values.GroupBy(item => item.Custody.Crew))
+        {
+            var crew = players.Where(pair => crews[pair.Key] == group.Key).Select(pair => pair.Value).ToHashSet();
+            foreach (var item in group)
+                if (item.Attributes!.TryGetComponent<PhysGrabCart>(out var cart))
+                    CrewCartControl.Bind(cart, crew, group.Key != crews[local], () => InRoom);
+        }
     }
 
     public void Observe()
