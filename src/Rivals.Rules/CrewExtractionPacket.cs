@@ -5,6 +5,10 @@ public sealed record CrewExtractionPacket(Guid Encounter, Guid Room, int Epoch, 
 {
     public const int MaximumHaul = 100_000_000;
     public const int MaximumLoot = 256;
+    public const int BonusPoint = int.MaxValue;
+    public const int FullPayout = 10_000;
+    public const int MaximumPayoutFactor = 20 * FullPayout;
+    public const int MaximumShipments = 32;
     private const int HeaderSize = 73;
 
     public bool Valid => Encounter != Guid.Empty && Room != Guid.Empty && Epoch > 0 && Sequence > 0 &&
@@ -19,8 +23,22 @@ public sealed record CrewExtractionPacket(Guid Encounter, Guid Room, int Epoch, 
                 Loot.Select(item => item.View).Distinct().Count() == Loot.Count,
             CrewExtractionAction.Credit => Actor == Guid.Empty && Amount is >= 0 and <= MaximumHaul &&
                 (Amount == 0 ? SurplusView == 0 : SurplusView > 0) && Loot.Count == 0,
+            CrewExtractionAction.BonusReserve or CrewExtractionAction.TramReserve => OptionalCargo && Amount == 0 && SurplusView == 0,
+            // For these events the amount is a payout factor in basis points, and the surplus slot carries the shipment index.
+            CrewExtractionAction.ShipmentReserve => OptionalCargo && Amount is >= 0 and <= MaximumPayoutFactor &&
+                SurplusView is >= 0 and < MaximumShipments,
+            CrewExtractionAction.TramScaledReserve => OptionalCargo && Amount is >= 0 and <= MaximumPayoutFactor && SurplusView == 0,
+            CrewExtractionAction.BonusCredit => Point == BonusPoint && Actor == Guid.Empty && Amount == 0 &&
+                SurplusView == 0 && Loot.Count == 0,
+            CrewExtractionAction.TramCredit => Point == BonusPoint && Actor != Guid.Empty && Amount == 0 &&
+                SurplusView == 0 && Loot.Count == 0,
+            CrewExtractionAction.ShipmentCredit => Point == BonusPoint && Actor == Guid.Empty && Amount == 0 &&
+                SurplusView is >= 0 and < MaximumShipments && Loot.Count == 0,
             _ => false
         };
+
+    private bool OptionalCargo => Point == BonusPoint && Actor != Guid.Empty && Loot.Count is > 0 and <= MaximumLoot &&
+        Loot.All(item => item.Valid && !item.Container) && Loot.Select(item => item.View).Distinct().Count() == Loot.Count;
 
     public byte[] Encode()
     {

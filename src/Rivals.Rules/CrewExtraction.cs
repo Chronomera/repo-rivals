@@ -179,7 +179,11 @@ public sealed class CrewExtractionPlan
 }
 
 public enum CrewExtractionPhase : byte { Available, Open, Committing, Complete }
-public enum CrewExtractionAction : byte { Open = 1, Cancel, Sample, Reserve, Credit }
+public enum CrewExtractionAction : byte
+{
+    Open = 1, Cancel, Sample, Reserve, Credit, BonusReserve, BonusCredit, TramReserve, TramCredit,
+    ShipmentReserve, ShipmentCredit, TramScaledReserve
+}
 public readonly record struct ExtractionLoot(int View, int Dollars, bool Container = false)
 {
     public bool Valid => View > 0 && Dollars is > 0 and <= 100_000_000;
@@ -193,6 +197,8 @@ public readonly record struct CrewObjective(int Points, int Complete, int Quota,
 
 public sealed class CrewExtractionLedger
 {
+    private sealed record Bonus(Guid Crew, ExtractionLoot[] Cargo, int Dollars, bool Paid,
+        int PayoutFactor = CrewExtractionPacket.FullPayout);
     private sealed class Entry(CrewExtractionPoint point)
     {
         public CrewExtractionPoint Point { get; } = point;
@@ -209,10 +215,19 @@ public sealed class CrewExtractionLedger
     private readonly Dictionary<Guid, CrewObjective> objectives;
     private readonly HashSet<int> claims = new();
     private readonly HashSet<int> usedSurplus = new();
+    private Bonus? bonus;
+    private readonly Dictionary<Guid, Bonus> tram = new();
+    private readonly List<Bonus> shipments = new();
     public int Epoch { get; private set; } = 1;
     public int Revision { get; private set; }
     public Guid Authority { get; private set; }
-    public bool Settled => entries.Values.All(entry => entry.Phase != CrewExtractionPhase.Committing);
+    public bool Settled => bonus is not { Paid: false } && tram.Values.All(shipment => shipment.Paid) &&
+        (shipments.Count == 0 || shipments[^1].Paid) &&
+        entries.Values.All(entry => entry.Phase != CrewExtractionPhase.Committing);
+    public Guid BonusCrew => bonus?.Crew ?? Guid.Empty;
+    public int BonusDollars => bonus?.Dollars ?? 0;
+    public bool BonusPaid => bonus is { Paid: true };
+    public int NextShipmentSequence => shipments.Count;
     public string CheckpointDigest()
     {
         using var bytes = new MemoryStream();
@@ -237,6 +252,57 @@ public sealed class CrewExtractionLedger
         }
         foreach (var view in usedSurplus.OrderBy(id => id))
             writer.Write(view);
+        if (bonus is { } lift)
+        {
+            writer.Write(lift.Crew.ToByteArray());
+            writer.Write(lift.Paid);
+            writer.Write(lift.Dollars);
+            writer.Write(lift.Cargo.Length);
+            foreach (var objectView in lift.Cargo.Select(item => item.View).OrderBy(view => view))
+                writer.Write(objectView);
+        }
+        if (tram.Count > 0)
+        {
+            writer.Write(tram.Count);
+            foreach (var shipment in tram.Values.OrderBy(value => value.Crew))
+            {
+                writer.Write(shipment.Crew.ToByteArray());
+                writer.Write(shipment.Paid);
+                writer.Write(shipment.Cargo.Length);
+                foreach (var item in shipment.Cargo.OrderBy(value => value.View))
+                {
+                    writer.Write(item.View);
+                    writer.Write(item.Dollars);
+                }
+            }
+        }
+        var scaledTrams = tram.Values.Where(shipment => shipment.PayoutFactor != CrewExtractionPacket.FullPayout)
+            .OrderBy(shipment => shipment.Crew).ToArray();
+        if (shipments.Count > 0 || scaledTrams.Length > 0)
+        {
+            writer.Write("bonus-payout-v2");
+            writer.Write(shipments.Count);
+            foreach (var shipment in shipments)
+            {
+                writer.Write(shipment.Crew.ToByteArray());
+                writer.Write(shipment.Paid);
+                writer.Write(shipment.PayoutFactor);
+                writer.Write(shipment.Dollars);
+                writer.Write(shipment.Cargo.Length);
+                foreach (var item in shipment.Cargo.OrderBy(value => value.View))
+                {
+                    writer.Write(item.View);
+                    writer.Write(item.Dollars);
+                }
+            }
+            writer.Write(scaledTrams.Length);
+            foreach (var shipment in scaledTrams)
+            {
+                writer.Write(shipment.Crew.ToByteArray());
+                writer.Write(shipment.PayoutFactor);
+                writer.Write(shipment.Dollars);
+            }
+        }
         writer.Flush();
         bytes.Position = 0;
         return RunSaveStamp.Digest(bytes);
@@ -280,6 +346,11 @@ public sealed class CrewExtractionLedger
                 Epoch, Revision, objective.Quota, 0, 0, CheckpointDigest(), CrewLost: true);
         // Stock converts each individual payout to whole thousands before adding it to either stat.
         var thousands = entries.Values.Where(entry => entry.Point.Crew == origin.Party).Sum(entry => entry.Payout / 1000);
+        if (bonus is { Paid: true } lift && lift.Crew == origin.Party)
+            thousands += lift.Dollars / 1000;
+        if (tram.TryGetValue(origin.Party, out var shipment) && shipment.Paid)
+            thousands += shipment.Dollars / 1000;
+        thousands += shipments.Where(cargo => cargo.Paid && cargo.Crew == origin.Party).Sum(cargo => cargo.Dollars / 1000);
         return new CrewSettlement(departure.Key.Encounter, origin.Party, origin.OriginRun, departure.Key.Attempt,
             Epoch, Revision, objective.Quota, objective.Banked, thousands, CheckpointDigest());
     }
@@ -294,6 +365,52 @@ public sealed class CrewExtractionLedger
         (entry.Returned == 0 ? bag is null : bag is { Valid: true, Container: false } item &&
             item.Dollars == entry.Returned && !claims.Contains(item.View) && !usedSurplus.Contains(item.View));
 
+    public bool CanReserveBonus(Guid member, IReadOnlyList<ExtractionLoot> cargo) => bonus is null && tram.Count == 0 && shipments.Count == 0 &&
+        crews.ContainsKey(member) && ValidBonusCargo(cargo);
+
+    public bool CanReserveTram(Guid member, IReadOnlyList<ExtractionLoot> cargo, int factor = CrewExtractionPacket.FullPayout) =>
+        bonus is null && shipments.Count == 0 && crews.TryGetValue(member, out var crew) && !tram.ContainsKey(crew) &&
+        ValidBonusCargo(cargo) && ScaledDollars(cargo, factor) >= 0;
+
+    public bool CanStartShipment(Guid member, int sequence) => bonus is null && tram.Count == 0 &&
+        sequence == shipments.Count && sequence < CrewExtractionPacket.MaximumShipments &&
+        crews.TryGetValue(member, out var crew) && (sequence == 0 || shipments[^1].Paid && shipments[0].Crew == crew);
+
+    public bool CanReserveShipment(Guid member, int sequence, IReadOnlyList<ExtractionLoot> cargo, int factor)
+    {
+        if (!CanStartShipment(member, sequence) || !ValidBonusCargo(cargo))
+            return false;
+        var dollars = ScaledDollars(cargo, factor);
+        return dollars >= 0 && shipments.Sum(shipment => (long)shipment.Dollars) + dollars <= CrewExtractionPacket.MaximumHaul;
+    }
+
+    public Guid ShipmentCrew(int sequence) => sequence >= 0 && sequence < shipments.Count ? shipments[sequence].Crew : Guid.Empty;
+    public int ShipmentDollars(int sequence) => sequence >= 0 && sequence < shipments.Count ? shipments[sequence].Dollars : 0;
+    public bool ShipmentPaid(int sequence) => sequence >= 0 && sequence < shipments.Count && shipments[sequence].Paid;
+    public bool ShipmentConsumed(int sequence, Func<ExtractionLoot, bool> confirmed) =>
+        sequence >= 0 && sequence == shipments.Count - 1 && !shipments[sequence].Paid && shipments[sequence].Cargo.All(confirmed);
+
+    public bool TramPaid(Guid member) => crews.TryGetValue(member, out var crew) && tram.TryGetValue(crew, out var shipment) && shipment.Paid;
+
+    public bool TramConsumed(Guid member, Func<ExtractionLoot, bool> confirmed) =>
+        crews.TryGetValue(member, out var crew) && tram.TryGetValue(crew, out var shipment) && !shipment.Paid && shipment.Cargo.All(confirmed);
+
+    private bool ValidBonusCargo(IReadOnlyList<ExtractionLoot> cargo) => cargo.Count is > 0 and <= CrewExtractionPacket.MaximumLoot &&
+        cargo.All(item => item.Valid && !item.Container && !claims.Contains(item.View)) &&
+        cargo.Select(item => item.View).Distinct().Count() == cargo.Count &&
+        cargo.Sum(item => (long)item.Dollars) <= CrewExtractionPacket.MaximumHaul;
+
+    private static int ScaledDollars(IReadOnlyList<ExtractionLoot> cargo, int factor)
+    {
+        if (factor is < 0 or > CrewExtractionPacket.MaximumPayoutFactor)
+            return -1;
+        var paid = cargo.Sum(item => (long)item.Dollars) * factor / CrewExtractionPacket.FullPayout;
+        return paid is >= 0 and <= CrewExtractionPacket.MaximumHaul ? (int)paid : -1;
+    }
+
+    public bool BonusConsumed(Func<ExtractionLoot, bool> confirmed) =>
+        bonus is { Paid: false } lift && lift.Cargo.All(confirmed);
+
     public CrewObjective Objective(Guid crew) => objectives.TryGetValue(crew, out var objective) ? objective : default;
 
     private CrewObjective Project(Guid crew, CrewQuota quota)
@@ -301,14 +418,25 @@ public sealed class CrewExtractionLedger
         var points = entries.Values.Where(entry => entry.Point.Crew == crew).ToArray();
         var complete = points.Where(entry => entry.Phase == CrewExtractionPhase.Complete).ToArray();
         var active = points.SingleOrDefault(entry => entry.Phase is CrewExtractionPhase.Open or CrewExtractionPhase.Committing);
+        var bonusDollars = bonus is { Paid: true } lift && lift.Crew == crew ? lift.Dollars : 0;
+        if (tram.TryGetValue(crew, out var shipment) && shipment.Paid)
+            bonusDollars += shipment.Dollars;
+        bonusDollars += shipments.Where(cargo => cargo.Crew == crew && cargo.Paid).Sum(cargo => cargo.Dollars);
         return new CrewObjective(quota.Points, complete.Length, quota.Total, complete.Length * quota.PerPoint,
-            complete.Sum(entry => entry.Payout), active?.Point.View ?? 0, active?.Point.Goal ?? 0, active?.Sample ?? 0);
+            complete.Sum(entry => entry.Payout) + bonusDollars, active?.Point.View ?? 0, active?.Point.Goal ?? 0, active?.Sample ?? 0);
     }
 
     public bool Accept(Guid sender, CrewExtractionPacket packet)
     {
-        if (sender != Authority || !packet.Valid || packet.Epoch != Epoch || packet.Sequence != Revision + 1 ||
-            !entries.TryGetValue(packet.Point, out var entry))
+        if (sender != Authority || !packet.Valid || packet.Epoch != Epoch || packet.Sequence != Revision + 1)
+            return false;
+        if (packet.Action is CrewExtractionAction.BonusReserve or CrewExtractionAction.BonusCredit)
+            return AcceptBonus(packet);
+        if (packet.Action is CrewExtractionAction.TramReserve or CrewExtractionAction.TramScaledReserve or CrewExtractionAction.TramCredit)
+            return AcceptTram(packet);
+        if (packet.Action is CrewExtractionAction.ShipmentReserve or CrewExtractionAction.ShipmentCredit)
+            return AcceptShipment(packet);
+        if (!entries.TryGetValue(packet.Point, out var entry))
             return false;
 
         switch (packet.Action)
@@ -353,6 +481,75 @@ public sealed class CrewExtractionLedger
                 return false;
         }
         objectives[entry.Point.Crew] = Project(entry.Point.Crew, plan.Quotas[entry.Point.Crew]);
+        Revision = packet.Sequence;
+        return true;
+    }
+
+    private bool AcceptBonus(CrewExtractionPacket packet)
+    {
+        if (packet.Action == CrewExtractionAction.BonusReserve && CanReserveBonus(packet.Actor, packet.Loot))
+        {
+            var crew = crews[packet.Actor];
+            bonus = new Bonus(crew, packet.Loot.ToArray(), packet.Loot.Sum(item => item.Dollars), Paid: false);
+            foreach (var item in bonus.Cargo)
+                claims.Add(item.View);
+        }
+        else if (packet.Action == CrewExtractionAction.BonusCredit && bonus is { Paid: false } lift)
+        {
+            bonus = lift with { Paid = true };
+            objectives[lift.Crew] = Project(lift.Crew, plan.Quotas[lift.Crew]);
+        }
+        else
+            return false;
+
+        Revision = packet.Sequence;
+        return true;
+    }
+
+    private bool AcceptTram(CrewExtractionPacket packet)
+    {
+        if (!crews.TryGetValue(packet.Actor, out var crew))
+            return false;
+        var factor = packet.Action == CrewExtractionAction.TramScaledReserve ? packet.Amount : CrewExtractionPacket.FullPayout;
+        if (packet.Action is CrewExtractionAction.TramReserve or CrewExtractionAction.TramScaledReserve &&
+            CanReserveTram(packet.Actor, packet.Loot, factor))
+        {
+            var shipment = new Bonus(crew, packet.Loot.ToArray(), ScaledDollars(packet.Loot, factor), Paid: false, factor);
+            tram.Add(crew, shipment);
+            foreach (var item in shipment.Cargo)
+                claims.Add(item.View);
+        }
+        else if (packet.Action == CrewExtractionAction.TramCredit && tram.TryGetValue(crew, out var shipment) && !shipment.Paid)
+        {
+            tram[crew] = shipment with { Paid = true };
+            objectives[crew] = Project(crew, plan.Quotas[crew]);
+        }
+        else
+            return false;
+        Revision = packet.Sequence;
+        return true;
+    }
+
+    private bool AcceptShipment(CrewExtractionPacket packet)
+    {
+        var sequence = packet.SurplusView;
+        if (packet.Action == CrewExtractionAction.ShipmentReserve && CanReserveShipment(packet.Actor, sequence, packet.Loot, packet.Amount))
+        {
+            var shipment = new Bonus(crews[packet.Actor], packet.Loot.ToArray(), ScaledDollars(packet.Loot, packet.Amount),
+                Paid: false, packet.Amount);
+            shipments.Add(shipment);
+            foreach (var item in shipment.Cargo)
+                claims.Add(item.View);
+        }
+        else if (packet.Action == CrewExtractionAction.ShipmentCredit && sequence == shipments.Count - 1 && !shipments[sequence].Paid)
+        {
+            var shipment = shipments[sequence];
+            shipments[sequence] = shipment with { Paid = true };
+            objectives[shipment.Crew] = Project(shipment.Crew, plan.Quotas[shipment.Crew]);
+        }
+        else
+            return false;
+
         Revision = packet.Sequence;
         return true;
     }

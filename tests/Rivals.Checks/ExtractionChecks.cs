@@ -163,6 +163,160 @@ internal static class ExtractionChecks
             "The final pad did not bank surplus separately from quota or failed to accept a physical bag and refilled box.");
     }
 
+    public static void TramBonus()
+    {
+        var host = NewLedger();
+        var peer = NewLedger();
+        const int point = CrewExtractionPacket.BonusPoint;
+        var first = new ExtractionLoot[] { new(401, 6_750) };
+        var second = new ExtractionLoot[] { new(402, 13_400) };
+
+        void Both(CrewExtractionAction action, Guid actor, ExtractionLoot[]? cargo = null)
+        {
+            var packet = Packet(host, point, action, actor, loot: cargo);
+            Check(host.Accept(MemberA, packet) && peer.Accept(MemberA, CrewExtractionPacket.Decode(packet.Encode())!),
+                "A valid carriage event did not replicate on both peers.");
+        }
+
+        Both(CrewExtractionAction.TramReserve, MemberA, first);
+        Check(!host.CanReserveTram(MemberB, first) && !host.CanReserveTram(MemberA, second) &&
+            !host.CanReserveBonus(MemberB, second) && !host.TramPaid(MemberA),
+            "The tram accepted already claimed cargo, duplicate carriages or a simultaneous Weighted room.");
+        Both(CrewExtractionAction.TramReserve, MemberB, second);
+        Check(host.TramConsumed(MemberA, item => item.View == 401) && !host.TramConsumed(MemberB, item => item.View == 401),
+            "Consumption evidence must belong to the carriage being credited.");
+        Both(CrewExtractionAction.TramCredit, MemberA);
+        Check(!host.Settled && host.TramPaid(MemberA) && host.Objective(CrewA).Banked == 6_750 && host.Objective(CrewB).Banked == 0,
+            "One carriage credited the wrong crew or settled the second carriage early.");
+        Both(CrewExtractionAction.TramCredit, MemberB);
+        Check(host.Settled && !Apply(host, point, CrewExtractionAction.TramCredit, MemberA) &&
+            host.Objective(CrewA) is { Complete: 0, Banked: 6_750 } && host.Objective(CrewB) is { Complete: 0, Banked: 13_400 } &&
+            host.CheckpointDigest() == peer.CheckpointDigest(), "Tram payouts should be independent, replay-safe and match across peers.");
+    }
+
+    public static void WeightedBonus()
+    {
+        var host = NewLedger();
+        var peer = NewLedger();
+        var lift = CrewExtractionPacket.BonusPoint;
+        var cargo = new ExtractionLoot[] { new(301, 8_500), new(302, 7_750) };
+        var reserve = Packet(host, lift, CrewExtractionAction.BonusReserve, MemberB, loot: cargo);
+        Check(!host.Accept(MemberB, reserve) && host.Accept(MemberA, reserve) &&
+            peer.Accept(MemberA, CrewExtractionPacket.Decode(reserve.Encode())!) &&
+            host.BonusCrew == CrewB && !host.Settled && host.Objective(CrewB).Banked == 0,
+            "The host must reserve a bonus for the activating rival crew before crediting it.");
+        Check(!host.BonusConsumed(item => item.View == 301) && host.BonusConsumed(_ => true) &&
+            !host.CanReserveBonus(MemberA, [new(303, 2_000)]) && host.Claimed(301),
+            "A partial removal, reassignment or duplicate cargo claim escaped the bonus reservation.");
+        var credit = Packet(host, lift, CrewExtractionAction.BonusCredit);
+        Check(host.Accept(MemberA, credit) && peer.Accept(MemberA, CrewExtractionPacket.Decode(credit.Encode())!) &&
+            !peer.Accept(MemberA, credit) && !Apply(host, lift, CrewExtractionAction.BonusCredit) &&
+            host.Objective(CrewA) is { Points: 2, Complete: 0, Credited: 0, Banked: 0 } &&
+            host.Objective(CrewB) is { Points: 1, Complete: 0, Ready: false, Credited: 0, Banked: 16_250 } &&
+            host.Settled && host.CheckpointDigest() == peer.CheckpointDigest(),
+            "The bonus changed a required extractor count or failed to pay the activating crew exactly once.");
+        Check(Apply(host, 3, CrewExtractionAction.Open, MemberB) &&
+            !Apply(host, 3, CrewExtractionAction.Reserve, loot: [new(301, 12_000)]) &&
+            Apply(host, 3, CrewExtractionAction.Reserve, loot: [new(304, 12_000)]) &&
+            Apply(host, 3, CrewExtractionAction.Credit) &&
+            host.Objective(CrewB) is { Points: 1, Complete: 1, Ready: true, Credited: 12_000, Banked: 28_250 },
+            "A regular chute must keep its quota and cannot settle the lift's cargo again.");
+    }
+
+    public static void DrawerShipments()
+    {
+        var host = NewLedger();
+        var peer = NewLedger();
+        const int point = CrewExtractionPacket.BonusPoint;
+        const int factor = 15 * CrewExtractionPacket.FullPayout;
+        ExtractionLoot[] first = [new(601, 250), new(602, 250)];
+        ExtractionLoot[] second = [new(603, 1_000), new(604, 500)];
+
+        Check(!host.CanStartShipment(MemberB, 1) && host.CanStartShipment(MemberB, 0) &&
+            !host.CanReserveShipment(MemberB, 0, first, CrewExtractionPacket.MaximumPayoutFactor + 1) &&
+            !host.CanReserveShipment(MemberB, 0, [new(605, 8_000_000)], factor) &&
+            !Packet(host, point, CrewExtractionAction.ShipmentReserve, MemberB, factor, -1, first).Valid,
+            "Shipment eligibility accepted a skipped sequence, overflowing factor or invalid cargo value.");
+
+        Replicate(CrewExtractionAction.ShipmentReserve, 0, MemberB, factor, first);
+        Check(host.ShipmentCrew(0) == CrewB && host.ShipmentDollars(0) == 7_500 && host.Claimed(601) && host.Claimed(602) &&
+            !host.CanReserveShipment(MemberB, 1, second, factor) && !host.CanReserveBonus(MemberA, second) &&
+            !host.CanReserveTram(MemberA, second) && !host.Promote(MemberB, 2) && host.Objective(CrewB).Banked == 0 &&
+            !host.ShipmentConsumed(0, item => item.View == 601) && host.ShipmentConsumed(0, _ => true),
+            "The first drawer did not reserve its real items, fence settlement or block a second outstanding drawer.");
+        Replicate(CrewExtractionAction.ShipmentCredit, 0);
+        Check(host.Settled && host.ShipmentPaid(0) && host.NextShipmentSequence == 1 && !host.CanStartShipment(MemberA, 1) &&
+            !host.CanReserveShipment(MemberB, 1, first, factor) && host.CanReserveShipment(MemberB, 1, second, factor),
+            "A paid shipment lost its owner or allowed a rival, a replay or a repeated item to take the next drawer.");
+
+        Replicate(CrewExtractionAction.ShipmentReserve, 1, MemberB, factor, second);
+        Check(!Apply(host, point, CrewExtractionAction.ShipmentCredit, surplus: 0) && host.ShipmentConsumed(1, _ => true),
+            "A paid drawer index could incorrectly complete a later drawer.");
+        Replicate(CrewExtractionAction.ShipmentCredit, 1);
+        Check(host.Settled && host.Objective(CrewB) is { Banked: 30_000, Credited: 0, Complete: 0 } &&
+            host.Objective(CrewA).Banked == 0 && host.CheckpointDigest() == peer.CheckpointDigest(),
+            "Drawer payouts diverged, paid a rival or changed required round quota.");
+
+        Check(Apply(host, 3, CrewExtractionAction.Open, MemberB) &&
+            !Apply(host, 3, CrewExtractionAction.Reserve, loot: [new(603, 12_000)]) &&
+            Apply(host, 3, CrewExtractionAction.Reserve, loot: [new(606, 12_000)]) && Apply(host, 3, CrewExtractionAction.Credit),
+            "Optional claims were reused by a mandatory extraction or interfered with its existing payout.");
+        var truckA = Guid.NewGuid();
+        var truckB = Guid.NewGuid();
+        var roster = new EncounterRoster(Encounter, [(MemberA, CrewA), (MemberB, CrewB)], [(truckA, CrewA), (truckB, CrewB)]);
+        var key = new DepartureKey(Encounter, truckB, Guid.NewGuid());
+        var departure = Departure.CreateReplica(roster, key, host.Epoch);
+        Check(departure.Apply(new DepartureEvent(key, host.Epoch, 1, DepartureEventKind.Latched)) == ApplyResult.Applied &&
+            departure.Apply(new DepartureEvent(key, host.Epoch, 2, DepartureEventKind.Transition)) == ApplyResult.Applied,
+            "Could not verify drawer payout in a departed crew's save receipt.");
+        var origin = new OriginBoundary(CrewB, Guid.NewGuid(), MemberB, Guid.NewGuid(), 1, default, Origins[1].Quota);
+        Check(host.Settlement(origin, departure) is { Valid: true, BankedDollars: 42_000, EarnedThousands: 41 },
+            "The save receipt must floor each drawer's payout separately before adding it to the required payout.");
+
+        void Replicate(CrewExtractionAction action, int sequence, Guid actor = default, int amount = 0, ExtractionLoot[]? loot = null)
+        {
+            var packet = Packet(host, point, action, actor, amount, sequence, loot);
+            var decoded = CrewExtractionPacket.Decode(packet.Encode());
+            Check(decoded is not null && decoded.Amount == amount && decoded.SurplusView == sequence &&
+                decoded.Loot.SequenceEqual(loot ?? []) && !peer.Accept(MemberB, decoded) && host.Accept(MemberA, packet) &&
+                peer.Accept(MemberA, decoded) && !peer.Accept(MemberA, decoded),
+                "A drawer shipment did not round-trip its raw cargo and payout factor under the host's authority.");
+        }
+    }
+
+    public static void ScaledTramBonus()
+    {
+        var host = NewLedger();
+        var peer = NewLedger();
+        const int point = CrewExtractionPacket.BonusPoint;
+        const int factor = 12_500;
+        ExtractionLoot[] first = [new(701, 6_751)];
+        ExtractionLoot[] second = [new(702, 13_402)];
+        Check(!Packet(host, point, CrewExtractionAction.TramScaledReserve, MemberA, -1, loot: first).Valid &&
+            !host.CanReserveTram(MemberA, first, -1) && host.CanReserveTram(MemberA, first, factor),
+            "A scaled carriage accepted an invalid factor or excluded a legitimate fractional multiplier.");
+        Replicate(CrewExtractionAction.TramScaledReserve, MemberA, factor, first);
+        Check(!host.CanReserveTram(MemberB, first, factor) && !host.CanStartShipment(MemberA, 0) && !host.Settled,
+            "A competing carriage or drawer shared an existing tram claim.");
+        Replicate(CrewExtractionAction.TramScaledReserve, MemberB, factor, second);
+        Replicate(CrewExtractionAction.TramCredit, MemberB);
+        Check(host.Objective(CrewA).Banked == 0 && host.Objective(CrewB).Banked == 16_752 && !host.Settled,
+            "The second carriage credited the wrong crew or waited on the first carriage.");
+        Replicate(CrewExtractionAction.TramCredit, MemberA);
+        Check(host.Settled && host.Objective(CrewA) is { Banked: 8_438, Complete: 0, Credited: 0 } &&
+            host.Objective(CrewB) is { Banked: 16_752, Complete: 0, Credited: 0 } &&
+            host.CheckpointDigest() == peer.CheckpointDigest(),
+            "The split carriage payouts changed quota, rounded incorrectly or diverged across replicas.");
+
+        void Replicate(CrewExtractionAction action, Guid actor, int amount = 0, ExtractionLoot[]? loot = null)
+        {
+            var packet = Packet(host, point, action, actor, amount, loot: loot);
+            Check(host.Accept(MemberA, packet) && CrewExtractionPacket.Decode(packet.Encode()) is { } decoded &&
+                decoded.Loot.SequenceEqual(loot ?? []) && peer.Accept(MemberA, decoded) && !peer.Accept(MemberA, decoded),
+                "A scaled tram event lost the original dollar values or replayed across peers.");
+        }
+    }
+
     public static void Replication()
     {
         var host = NewLedger();

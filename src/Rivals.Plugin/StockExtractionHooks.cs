@@ -173,6 +173,7 @@ internal sealed class StockExtractionHooks : IDisposable
     }
 
     private static StockExtractionHooks? InScope => active is { } hooks && hooks.inMission() ? hooks : null;
+    internal static StockCrewExtraction? BonusLiftAuthority => InScope?.extraction;
     private CrewObjective Objective => extraction?.LocalObjective ?? new CrewObjective(localQuota.Points, 0, localQuota.Total, 0, 0, 0, 0, 0);
     private static bool BlockStock(Component __instance) => InScope is null ||
         (__instance != RoundDirector.instance && __instance != ValuableDirector.instance &&

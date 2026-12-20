@@ -42,3 +42,7 @@ Searching is for the **next mission**. Choose **Stop searching** to cancel.
 ## Compatibility and feedback
 
 This preview targets **R.E.P.O. v0.5.4** on Steam build `26893562`. Live multiplayer still needs more playtesting. If something goes wrong, share your Rivals version, mod list, and what happened. [Report an issue on GitHub](https://github.com/Chronomera/repo-rivals/issues)
+
+## Optional bonus extracts
+
+Install More Extract Types and Rivals 0.1.43 on every participant's client to enable compatible bonus rooms in a shared mission. The activating crew receives the bonus payout, including later drawers in the same room. The expiring tram instead pays each crew for its own carriage. Bonus payouts do not satisfy mandatory extraction quota.

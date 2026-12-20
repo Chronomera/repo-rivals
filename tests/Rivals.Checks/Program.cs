@@ -94,6 +94,10 @@ Check("E01 crew extraction: open starting pads, contestable cargo and owner-only
 Check("E01 crew extraction: opening-room pads are exclusive, open first and required for release", ExtractionChecks.ReservedOpeningPads);
 Check("G01 layout fixtures: optimal reachable extraction allocation across 128 synthetic seeds", ExtractionChecks.ReachableAssignments);
 Check("E01 crew extraction: simultaneous pads, theft window, box reuse and physical surplus receipts", ExtractionChecks.Settlement);
+Check("E01 bonus lift: activating crew gets one payout and required counts stay separate", ExtractionChecks.WeightedBonus);
+Check("E01 baggage tram: carriages reserve and pay each crew independently", ExtractionChecks.TramBonus);
+Check("E01 drawer shipments: one at a time, first-crew ownership, scaled receipts and retry fencing", ExtractionChecks.DrawerShipments);
+Check("E01 scaled baggage tram: raw claims, split-crew credit and replay-safe replication", ExtractionChecks.ScaledTramBonus);
 Check("E01/N02 crew extraction: bounded ordered replication and checkpoint continuity", ExtractionChecks.Replication);
 Check("M2 survivor world: same damaged valuable, grip and moving enemy under the successor", MissionChecks.SurvivorWitness);
 Check("Mission recap: both departure orders report the original crew sizes", MissionRecap);

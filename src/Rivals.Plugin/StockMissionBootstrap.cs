@@ -71,6 +71,7 @@ internal sealed class StockMissionBootstrap : IDisposable
         ReferenceEquals(GeneratorLevel.GetValue(generator), level);
 
     public static bool InGeneratedStockMission() => IsActiveStockGenerator(LevelGenerator.Instance) && Generated.GetValue(LevelGenerator.Instance) is true;
+    internal static bool InSharedGeneration => active?.InMission == true;
 
     public static StockMissionSpec? CaptureOrigin() => InGeneratedStockMission() && CurrentLevel.GetValue(RunManager.instance) is Level level
         ? new StockMissionSpec(level.name, (int)Tier.GetValue(RunManager.instance)) : null;

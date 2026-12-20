@@ -37,6 +37,7 @@ internal sealed class StockCrewExtraction
     private static readonly FieldInfo Disabled = Field<PlayerAvatar>("isDisabled");
     private static readonly FieldInfo PhysObjects = Field<RoundDirector>("physGrabObjects");
     private static readonly FieldInfo CargoGrabbers = Field<PhysGrabObject>("playerGrabbing");
+    private static readonly FieldInfo LastCargoGrabber = Field<PhysGrabObject>("lastPlayerGrabbing");
     private static readonly FieldInfo CargoHidden = Field<PhysGrabObject>("isHidden");
     private static readonly FieldInfo ItemBody = Field<PhysGrabObject>("rb");
     private static readonly FieldInfo ValueSet = Field<ValuableObject>("dollarValueSet");
@@ -100,6 +101,8 @@ internal sealed class StockCrewExtraction
     private readonly Scene scene;
     private readonly SortedDictionary<int, CrewExtractionPacket> nextEpoch = new();
     private bool released;
+    private bool freezeNewBonusCommits = true;
+    private MissionDepartureHud? bonusNotice;
 
     private StockCrewExtraction(CrewExtractionPlan plan, PrivateRoom expected, Room room, Guid local, Guid authority,
         IReadOnlyDictionary<Guid, Guid> crews, IReadOnlyDictionary<Guid, Player> actors, IReadOnlyDictionary<Guid, PlayerAvatar> avatars,
@@ -248,7 +251,7 @@ internal sealed class StockCrewExtraction
             pad.Sample = Array.Empty<ExtractionLoot>();
         }
         foreach (var packet in nextEpoch.Values)
-            if (!ledger.Accept(successor, packet))
+            if (!AcceptAndPresent(successor, packet))
             {
                 fail("crew_extraction_epoch_conflict");
                 break;
@@ -265,7 +268,7 @@ internal sealed class StockCrewExtraction
             packet.Sequence <= ledger.Revision)
             return;
 
-        if (sender == actors[ledger.Authority] && packet.Epoch == ledger.Epoch && !ledger.Accept(ledger.Authority, packet))
+        if (sender == actors[ledger.Authority] && packet.Epoch == ledger.Epoch && !AcceptAndPresent(ledger.Authority, packet))
             fail("crew_extraction_event_conflict");
         else if (sender != actors[ledger.Authority] && packet.Epoch == ledger.Epoch + 1 && actors.Values.Contains(sender))
         {
@@ -279,6 +282,7 @@ internal sealed class StockCrewExtraction
     {
         if (!InRoom)
             return;
+        freezeNewBonusCommits = freezeNewCommits;
         if (!released)
         {
             foreach (var pad in pads.Values)
@@ -543,6 +547,131 @@ internal sealed class StockCrewExtraction
         return item.Container ? original && original.TryGetComponent<ItemValuableBox>(out var box) && box.CurrentValue == 0f : !original;
     }
 
+    internal bool IsBonusAuthority => released && OwnsAuthority;
+    internal const int BonusSettlementProtocol = 2;
+    private const string BonusSettlementProperty = "weightedExtractSettlementProtocol";
+    internal bool IsBonusLiftReady => IsBonusAuthority && !freezeNewBonusCommits && ledger.BonusCrew == Guid.Empty &&
+        ledger.NextShipmentSequence == 0;
+    private bool SettlementPeersReady => room.Players.Count > 0 && room.Players.Values.All(player =>
+        player.CustomProperties.TryGetValue(BonusSettlementProperty, out var version) && version is BonusSettlementProtocol);
+    internal int NextBonusShipmentSequence => ledger.NextShipmentSequence;
+    internal bool IsCargoClaimed(int view) => ledger.Claimed(view);
+
+    internal int ActivatingActor(PhysGrabObject physical)
+    {
+        if (!OwnsAuthority || LastCargoGrabber.GetValue(physical) is not PlayerAvatar avatar || !avatar ||
+            !byAvatar.TryGetValue(avatar, out var member) || !IsAlive(member))
+            return 0;
+        return actors[member].ActorNumber;
+    }
+
+    internal int BonusCrewSide(int actor)
+    {
+        var member = actors.FirstOrDefault(pair => pair.Value.ActorNumber == actor).Key;
+        return crews.TryGetValue(member, out var crew) ? crew == localCrew ? 1 : 2 : 0;
+    }
+
+    internal int[] TramCrewActors() => !released || !InRoom ? Array.Empty<int>() : crews.Values.Distinct().OrderBy(crew => crew)
+        .Select(crew => actors.Where(pair => crews[pair.Key] == crew && IsPresent(pair.Value))
+            .Select(pair => pair.Value.ActorNumber).DefaultIfEmpty(0).Min()).Take(3).ToArray();
+
+    internal bool ReserveBonusLift(int actor, int[] views, int[] dollars) => ReserveBonusCargo(actor, views, dollars, tram: false);
+
+    internal bool ReserveTram(int actor, int[] views, int[] dollars) => ReserveBonusCargo(actor, views, dollars, tram: true);
+
+    private bool ReserveBonusCargo(int actor, int[] views, int[] dollars, bool tram)
+    {
+        if (!IsBonusLiftReady || !TryReadBonusCargo(actor, views, dollars, out var member, out var items))
+            return false;
+        return (tram ? ledger.CanReserveTram(member, items) : ledger.CanReserveBonus(member, items)) &&
+            Publish(CrewExtractionPacket.BonusPoint, tram ? CrewExtractionAction.TramReserve : CrewExtractionAction.BonusReserve, member, contents: items);
+    }
+
+    internal bool ReserveTramScaled(int actor, int[] views, int[] dollars, int payoutBasisPoints) =>
+        IsBonusLiftReady && SettlementPeersReady && TryReadBonusCargo(actor, views, dollars, out var member, out var items) &&
+        ledger.CanReserveTram(member, items, payoutBasisPoints) && Publish(CrewExtractionPacket.BonusPoint,
+            CrewExtractionAction.TramScaledReserve, member, amount: payoutBasisPoints, contents: items);
+
+    internal bool CanStartShipment(int actor, int sequence)
+    {
+        if (!IsBonusAuthority || freezeNewBonusCommits || !SettlementPeersReady)
+            return false;
+        var member = ActorMember(actor);
+        return member != Guid.Empty && IsAlive(member) && ledger.CanStartShipment(member, sequence);
+    }
+
+    internal bool ReserveShipment(int actor, int sequence, int[] views, int[] dollars, int payoutBasisPoints) =>
+        CanStartShipment(actor, sequence) && TryReadBonusCargo(actor, views, dollars, out var member, out var items) &&
+        ledger.CanReserveShipment(member, sequence, items, payoutBasisPoints) &&
+        Publish(CrewExtractionPacket.BonusPoint, CrewExtractionAction.ShipmentReserve, member,
+            amount: payoutBasisPoints, surplusView: sequence, contents: items);
+
+    internal bool CompleteShipment(int sequence) => OwnsAuthority && (ledger.ShipmentPaid(sequence) ||
+        (ledger.ShipmentConsumed(sequence, NativeConsumption) && Publish(CrewExtractionPacket.BonusPoint,
+            CrewExtractionAction.ShipmentCredit, surplusView: sequence)));
+
+    private Guid ActorMember(int actor) => actors.FirstOrDefault(pair => pair.Value.ActorNumber == actor).Key;
+
+    private bool TryReadBonusCargo(int actor, int[] views, int[] dollars, out Guid member, out ExtractionLoot[] items)
+    {
+        member = ActorMember(actor);
+        items = Array.Empty<ExtractionLoot>();
+        if (views is null || dollars is null || views.Length != dollars.Length || views.Length is 0 or > CrewExtractionPacket.MaximumLoot ||
+            !crews.TryGetValue(member, out var crew) || !actors.Any(pair => crews[pair.Key] == crew && IsPresent(pair.Value)))
+            return false;
+
+        items = new ExtractionLoot[views.Length];
+        for (var i = 0; i < views.Length; i++)
+        {
+            var view = PhotonView.Find(views[i]);
+            if (!view || view.gameObject.scene != scene || !view.TryGetComponent<ValuableObject>(out var valuable) ||
+                !view.TryGetComponent<PhysGrabObject>(out _) || ValueSet.GetValue(valuable) is not true ||
+                CurrentValue.GetValue(valuable) is not float current || !(current is >= 1f and <= CrewExtractionPacket.MaximumHaul) ||
+                dollars[i] != Mathf.FloorToInt(current))
+                return false;
+            items[i] = new ExtractionLoot(views[i], dollars[i]);
+        }
+        return true;
+    }
+
+    internal bool CompleteBonusLift() => OwnsAuthority && (ledger.BonusPaid ||
+        (ledger.BonusConsumed(NativeConsumption) && Publish(CrewExtractionPacket.BonusPoint, CrewExtractionAction.BonusCredit)));
+
+    internal bool CompleteTram(int actor)
+    {
+        if (!OwnsAuthority)
+            return false;
+        var member = ActorMember(actor);
+        return ledger.TramPaid(member) || (ledger.TramConsumed(member, NativeConsumption) &&
+            Publish(CrewExtractionPacket.BonusPoint, CrewExtractionAction.TramCredit, member));
+    }
+
+    private bool AcceptAndPresent(Guid sender, CrewExtractionPacket packet)
+    {
+        if (!ledger.Accept(sender, packet))
+            return false;
+        if (packet.Action is CrewExtractionAction.BonusReserve or CrewExtractionAction.BonusCredit or
+            CrewExtractionAction.ShipmentReserve or CrewExtractionAction.ShipmentCredit)
+        {
+            var shipment = packet.Action is CrewExtractionAction.ShipmentReserve or CrewExtractionAction.ShipmentCredit;
+            var owner = (shipment ? ledger.ShipmentCrew(packet.SurplusView) : ledger.BonusCrew) == localCrew ? "YOUR CREW" : "RIVAL CREW";
+            var paid = packet.Action is CrewExtractionAction.BonusCredit or CrewExtractionAction.ShipmentCredit;
+            var dollars = shipment ? ledger.ShipmentDollars(packet.SurplusView) : ledger.BonusDollars;
+            try
+            {
+                if (bonusNotice)
+                    bonusNotice.Dismiss();
+                bonusNotice = MissionDepartureHud.Show(scene, paid ? "BONUS EXTRACTED" : "BONUS EXTRACT ACTIVE",
+                    [paid ? $"{owner}  +${dollars / 1000}K" : owner], paid ? 5f : 4f);
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"Rivals bonus lift HUD: {error.Message}");
+            }
+        }
+        return true;
+    }
+
     private bool Publish(int point, CrewExtractionAction action, Guid actor = default, int amount = 0, int surplusView = 0,
         IReadOnlyList<ExtractionLoot>? contents = null)
     {
@@ -552,7 +681,7 @@ internal sealed class StockCrewExtraction
             new RaiseEventOptions { Receivers = ReceiverGroup.Others, CachingOption = EventCaching.DoNotCache },
             new SendOptions { Reliability = true, Encrypt = true }))
             return false;
-        if (ledger.Accept(local, packet))
+        if (AcceptAndPresent(local, packet))
             return true;
         fail("crew_extraction_local_conflict");
         return false;

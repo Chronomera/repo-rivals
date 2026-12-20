@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.43
+
+- Add optional More Extract Types support in Rivals shared missions. Install matching versions of both mods for every player to use the new bonus rooms.
+- Preserve the activating crew's payout for bonus extracts and successive drawers. The expiring tram pays each crew for cargo on its own carriage.
+- Keep optional payouts separate from mandatory extraction counts and quota. Rivals can run without More Extract Types.
+
 ## 0.1.41
 
 - A crew can use powered controls on its own carts. Any crew can grab and move a cart with the normal grab beam.

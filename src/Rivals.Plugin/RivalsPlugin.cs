@@ -14,7 +14,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 {
     public const string Id = "repo.rivals";
     public const string Name = "R.E.P.O Rivals";
-    public const string Version = "0.1.41";
+    public const string Version = "0.1.43";
     private const string SupportedGame = "FD720445EA0F5912062E71C9CABC90CDB17D95576112E48A4758BAA29B5E878A";
     private const string SupportedUnity = "6000.3.28f1";
 
