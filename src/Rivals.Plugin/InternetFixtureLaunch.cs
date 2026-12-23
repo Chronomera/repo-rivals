@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using BepInEx.Bootstrap;
 using BepInEx.Logging;
 using HarmonyLib;
 using Photon.Pun;
@@ -25,6 +24,8 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     private readonly Func<bool> canSelectInternet;
     private readonly ManualLogSource log;
     private readonly RivalsLobbyMenu menu;
+    private readonly RivalsModLoadout loadout;
+    private readonly RivalPoolPopulation? population;
     private readonly PlatformBindings platform = new();
     private readonly HashSet<ulong> peers = new();
     private readonly HashSet<ulong> releaseSent = new();
@@ -51,7 +52,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
     private InternetFixtureLaunch(TimeSpan preGameTimeout, TimeSpan queueTimeout, Func<int> chance,
         Func<bool> canSelectInternet, Action selectedInternet, ManualLogSource log, bool localSearchEnabled, bool friendSearchEnabled,
-        Uri? rivalPoolEndpoint)
+        RivalsModLoadout loadout, RivalPoolPopulation? population)
     {
         this.preGameTimeout = preGameTimeout;
         this.queueTimeout = queueTimeout;
@@ -61,13 +62,14 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         this.log = log;
         LocalSearchEnabled = localSearchEnabled;
         FriendSearchEnabled = friendSearchEnabled;
-        RivalPoolEndpoint = rivalPoolEndpoint;
+        this.loadout = loadout;
+        this.population = population;
         menu = new RivalsLobbyMenu(this);
     }
 
     public static InternetFixtureLaunch? Open(TimeSpan preGameTimeout, TimeSpan queueTimeout, Func<int> chance,
         Func<bool> canSelectInternet, Action selectedInternet, ManualLogSource log, bool localSearchEnabled, bool friendSearchEnabled,
-        Uri? rivalPoolEndpoint)
+        RivalsModLoadout loadout, RivalPoolPopulation? population)
     {
         if (active is not null)
             return null;
@@ -77,7 +79,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             return null;
         }
         var control = new InternetFixtureLaunch(preGameTimeout, queueTimeout, chance,
-            canSelectInternet, selectedInternet, log, localSearchEnabled, friendSearchEnabled, rivalPoolEndpoint);
+            canSelectInternet, selectedInternet, log, localSearchEnabled, friendSearchEnabled, loadout, population);
         try
         {
             control.harmony.Patch(GameMethods.Resolve(StockMissionBootstrap.StockAdvance),
@@ -184,51 +186,13 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
     private bool ReadModCompatibility()
     {
-        try
+        if (loadout.Read(refresh: true).GetAwaiter().GetResult() is { } fingerprint)
         {
-            var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string Digest(string path)
-            {
-                if (!files.TryGetValue(path, out var value))
-                {
-                    using var stream = File.OpenRead(path);
-                    files[path] = value = RunSaveStamp.Digest(stream);
-                }
-                return value;
-            }
-            // Read after the player opts in, once the loader has registered the profile.
-            var mods = Chainloader.PluginInfos.Values.Select(info =>
-                new LoadedMod(info.Metadata.GUID, info.Metadata.Version.ToString(), Digest(info.Location))).ToList();
-            var patchers = Path.Combine(BepInEx.Paths.BepInExRootPath, "patchers");
-            var content = Directory.Exists(patchers) ? InventoryFiles(patchers, "*.dll").Select(Digest).ToList() : [];
-            content.AddRange(InventoryFiles(BepInEx.Paths.PluginPath, "*").Where(IsModPayload).Select(Digest));
-            compatibility = ModInventory.Fingerprint(mods, Digest(typeof(ModInventory).Assembly.Location), content);
+            compatibility = fingerprint;
             return true;
         }
-        catch (Exception error)
-        {
-            message = "Rivals could not read the loaded mod list. Your private lobby can continue.";
-            log.LogWarning($"Rivals mod inventory could not be read ({error.GetType().Name}).");
-            return false;
-        }
-    }
-
-    private static IEnumerable<string> InventoryFiles(string path, string pattern) =>
-        Directory.EnumerateFiles(path, pattern, new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint
-        });
-
-    private static bool IsModPayload(string path)
-    {
-        if (string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
-            return true;
-        using var stream = File.OpenRead(path);
-        Span<byte> header = stackalloc byte[9];
-        var read = stream.Read(header);
-        var magic = header[..read];
-        return magic.StartsWith("UnityFS\0"u8) || magic.StartsWith("UnityRaw\0"u8) || magic.StartsWith("UnityWeb\0"u8);
+        message = "Rivals could not read the loaded mod list. Your private lobby can continue.";
+        return false;
     }
 
     private bool OpenRelay(InternetLobbyCode key, bool hosting, string startedMessage, ulong? expectedGuest = null)

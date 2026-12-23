@@ -95,6 +95,39 @@ internal static class RivalPoolChecks
 
     public static void Loopback() => RunLoopback().GetAwaiter().GetResult();
 
+    public static void Population()
+    {
+        var pool = new RivalPool();
+        var a = Offer(61);
+        var b = Offer(62);
+        var otherRegion = Offer(63) with { Region = "eu" };
+        var otherBuild = Offer(64) with { Fingerprint = new string('B', 64) };
+        var observer = new RivalPoolPopulationRequest(Build, Guid.NewGuid(), true, "us");
+        var player = observer with { Session = Guid.NewGuid(), Region = "eu" };
+        var readOnly = observer with { Publish = false };
+        Need(pool.Population(observer, Start) == new RivalPoolPopulationCounts(0, 0) &&
+            pool.Population(player, Start) == new RivalPoolPopulationCounts(0, 1) &&
+            pool.Population(player, Start.AddSeconds(5)) == new RivalPoolPopulationCounts(0, 1) &&
+            pool.Population(player with { Session = Guid.NewGuid(), Fingerprint = otherBuild.Fingerprint }, Start) == new RivalPoolPopulationCounts(0, 0),
+            "Presence must count distinct other sessions on the same loadout across regions, including those outside the queue.");
+
+        pool.Observe(a, Start);
+        pool.Observe(b with { QueueMilliseconds = 10_000 }, Start);
+        pool.Observe(otherRegion with { QueueMilliseconds = 10_000 }, Start);
+        pool.Observe(otherBuild with { QueueMilliseconds = 10_000 }, Start);
+        Need(pool.Population(readOnly, Start.AddSeconds(1)) == new RivalPoolPopulationCounts(1, 1) &&
+            pool.Population(readOnly with { OwnOffer = b.Id }, Start.AddSeconds(1)) == new RivalPoolPopulationCounts(0, 1) &&
+            pool.Population(readOnly with { Region = "" }, Start.AddSeconds(1)) == new RivalPoolPopulationCounts(null, 1),
+            "Queue counts must exclude staging, other builds, other regions and the viewer's ticket.");
+        pool.Observe(a with { QueueMilliseconds = 60_000 }, Start.AddSeconds(2));
+        Need(pool.Population(readOnly, Start.AddSeconds(2)) == new RivalPoolPopulationCounts(0, 1) &&
+            pool.Population(readOnly with { Region = "eu" }, Start.AddSeconds(10)) == new RivalPoolPopulationCounts(0, 1),
+            "Reserved and expired tickets must leave the queue count without removing online players.");
+        Need(pool.Population(readOnly with { Session = Guid.Empty }, Start.AddSeconds(30)) == new RivalPoolPopulationCounts(0, 1) &&
+            pool.Population(readOnly, Start.AddSeconds(35)) == new RivalPoolPopulationCounts(0, 0),
+            "Presence heartbeats must expire on their own, and read-only queries must never refresh them.");
+    }
+
     private static async Task RunLoopback()
     {
         Need(RivalPoolHttp.Endpoint("http://192.0.2.1:38751") is null &&
@@ -109,6 +142,14 @@ internal static class RivalPoolChecks
         var b = Offer(32);
         Need(endpoint.Host == "127.0.0.1" && RivalPoolOffer.Decode(a.Encode()) == a, "The coordinator must bind loopback.");
         Task<RivalPoolReply?> Send(RivalPoolOffer offer) => RivalPoolHttp.Send(endpoint, offer, CancellationToken.None);
+        var presence = new RivalPoolPopulationRequest(Build, Guid.NewGuid(), true);
+        Need(RivalPoolPopulationRequest.Decode(presence.Encode()) == presence &&
+            RivalPoolPopulationRequest.Decode((presence with { Session = Guid.Empty }).Encode()) is null &&
+            RivalPoolPopulationCounts.Decode("1|0|-1") is null &&
+            await RivalPoolHttp.Population(endpoint, presence, CancellationToken.None) == new RivalPoolPopulationCounts(null, 0) &&
+            await RivalPoolHttp.Population(endpoint, presence with { Session = Guid.Empty, Region = "us", Publish = false },
+                CancellationToken.None) == new RivalPoolPopulationCounts(0, 1),
+            "Population HTTP must round-trip counts without exposing individual identities.");
         Need(await Send(a) is { Status: RivalPoolStatus.Waiting, Peer: 0 } &&
             await Send(b) is { Status: RivalPoolStatus.Compatible, Peer: 0 } &&
             await Send(a with { QueueMilliseconds = 10_000 }) is { Status: RivalPoolStatus.Compatible, Peer: 0 } &&
@@ -142,12 +183,17 @@ internal static class RivalPoolChecks
         Need(calls.Any(call => call.Name == "AllowsLocalPeer") && calls.Any(call => call.Name == "OpenReservedFriend") &&
             calls.All(call => call.DeclaringType.FullName is not ("Steamworks.SteamMatchmaking" or "Photon.Pun.PhotonNetwork")),
             "The pool path must check the reserved Steam account without writing to the stock Steam or Photon lobby.");
-        var inventory = launch.Methods.Single(method => method.Name == "ReadModCompatibility").Body.Instructions;
+        var loadout = mod.MainModule.GetType("Rivals.Plugin.RivalsModLoadout");
+        var inventory = loadout.Methods.Where(method => method.HasBody).SelectMany(method => method.Body.Instructions);
+        var compatibility = launch.Methods.Single(method => method.Name == "ReadModCompatibility").Body.Instructions;
+        var population = mod.MainModule.GetType("Rivals.Plugin.RivalPoolPopulation").Methods.Single(method => method.Name == "Poll");
         var startSearch = launch.Methods.Single(method => method.Name == "BeginAutomaticSearch").Body.Instructions;
         Need(inventory.Any(i => i.Operand is MethodReference { Name: "get_PluginInfos" }) &&
             inventory.Any(i => i.Operand is MethodReference { Name: "Fingerprint" }) &&
+            compatibility.Any(i => i.Operand is MethodReference { DeclaringType.Name: "RivalsModLoadout", Name: "Read" }) &&
+            population.Body.Instructions.Any(i => i.Operand is MethodReference { DeclaringType.Name: "RivalsModLoadout", Name: "Read" }) &&
             startSearch.Any(i => i.Operand is MethodReference { Name: "ReadModCompatibility" }),
-            "The normal search entry must fingerprint the active loader inventory before creating an offer.");
+            "Search and population must share the fingerprint of the active loader inventory.");
         var origin = mod.CustomAttributes.Single(attribute => attribute.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
             attribute.ConstructorArguments[0].Value is "RivalsPublicPoolOrigin");
         Need(origin.ConstructorArguments[1].Value is string value &&

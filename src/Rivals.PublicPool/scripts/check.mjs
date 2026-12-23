@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import worker, { observe, parseOffer } from "../worker/index.js";
 
 const now = 1_800_000_000_000;
+let clock = now;
+Date.now = () => clock;
 const id = number => number.toString(16).padStart(32, "0");
 const steam = number => (76561202255232300n + BigInt(number)).toString();
 const build = "A".repeat(64);
@@ -11,6 +13,7 @@ const offer = (number, milliseconds = 0) => `1|${id(number)}|${id(number + 100)}
 const parts = result => result.split("|");
 const database = new DatabaseSync(":memory:");
 database.exec(await readFile(new URL("../drizzle/0000_queue.sql", import.meta.url), "utf8"));
+database.exec(await readFile(new URL("../drizzle/0001_presence.sql", import.meta.url), "utf8"));
 const env = {
     DB: { prepare: sql => ({
         bind: (...args) => ({
@@ -63,3 +66,44 @@ assert.equal(parts(expired.response)[1], "0");
 assert.equal(parts(observe(expired, open, now + 10_001).response)[1], "3");
 assert.equal(parts(observe(expired, parseOffer(offer(53).replace(build, "B".repeat(64))), now + 10_002).response)[1], "0");
 console.log("PASS Public worker: HTTP wire, SQLite persistence, mod and region separation, FIFO, concurrent claims, expiry and cancellation");
+
+const populationStart = now + 30_000;
+clock = populationStart;
+const populationRequest = body => worker.fetch(new Request("https://coordinator.test/rivals/v1/population", { method: "POST", body }), env);
+const population = async (session = 0, publish = 0, region = "us", own = 0, mods = build) => {
+    const response = await populationRequest(`1|${mods}|${id(session)}|${publish}|${region}|${id(own)}`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    return parts(await response.text());
+};
+const otherBuild = `A${"B".repeat(63)}`;
+assert.equal((await populationRequest(`1|${build}|${id(0)}|1|us|${id(0)}`)).status, 400);
+assert.equal((await populationRequest("X".repeat(321))).status, 400);
+assert.deepEqual(await population(61, 1, ""), ["1", "-1", "0"]);
+assert.deepEqual(await population(62, 1, "eu"), ["1", "0", "1"]);
+assert.deepEqual(await population(63, 1, "us", 0, otherBuild), ["1", "0", "0"]);
+await send(offer(61, 60_000));
+await send(offer(62));
+await send(offer(63, 10_000).replace("|us|", "|eu|"));
+await send(offer(64, 10_000).replace(build, otherBuild));
+await send(offer(65, 10_000).replace("|us|", "|asia|"));
+assert.deepEqual(await population(61), ["1", "1", "1"]);
+assert.deepEqual(await population(61, 0, "us", 61), ["1", "0", "1"]);
+assert.deepEqual(await population(0, 0, "asia"), ["1", "1", "2"]);
+await send(offer(65).replace("|us|", "|asia|").replace(/0$/, "1"));
+assert.deepEqual(await population(0, 0, "asia"), ["1", "0", "2"]);
+clock += 5_000;
+assert.deepEqual(await population(62, 1, "eu"), ["1", "1", "1"]);
+await send(offer(62, 10_000));
+assert.deepEqual(await population(61), ["1", "0", "1"]);
+clock += 5_000;
+assert.deepEqual(await population(61, 0, "eu"), ["1", "0", "1"]);
+await send(offer(66, 60_000));
+assert.deepEqual(await population(61), ["1", "1", "1"]);
+clock += 12_000;
+assert.deepEqual(await population(), ["1", "0", "2"]);
+clock = populationStart + 30_000;
+assert.deepEqual(await population(), ["1", "0", "1"]);
+clock = populationStart + 35_000;
+assert.deepEqual(await population(), ["1", "0", "0"]);
+console.log("PASS Public worker population: exact loadout, regional queue, self exclusion, reservations, cancellation, heartbeat expiry and read-only views");

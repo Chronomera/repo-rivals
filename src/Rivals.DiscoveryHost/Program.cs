@@ -24,23 +24,30 @@ public static class Program
         var app = builder.Build();
         var timer = new Timer(_ => pool.Expire(DateTimeOffset.UtcNow), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
         app.Lifetime.ApplicationStopped.Register(timer.Dispose);
-        app.MapPost(RivalPoolHttp.Route, async (HttpContext request) =>
-        {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(request.RequestAborted);
-            deadline.CancelAfter(TimeSpan.FromSeconds(2));
-            try
-            {
-                var body = await RivalPoolHttp.Read(request.Request.Body, deadline.Token);
-                if (body is null || RivalPoolOffer.Decode(body) is not { } offer)
-                    return Results.BadRequest();
-                request.Response.Headers.CacheControl = "no-store";
-                return Results.Text(pool.Observe(offer, DateTimeOffset.UtcNow).Encode());
-            }
-            catch (OperationCanceledException)
-            {
-                return Results.StatusCode(408);
-            }
-        });
+        Func<HttpContext, Task<IResult>> queue = request => Reply(request, body =>
+            RivalPoolOffer.Decode(body) is { } offer ? pool.Observe(offer, DateTimeOffset.UtcNow).Encode() : null);
+        Func<HttpContext, Task<IResult>> population = request => Reply(request, body =>
+            RivalPoolPopulationRequest.Decode(body) is { } probe ? pool.Population(probe, DateTimeOffset.UtcNow).Encode() : null);
+        app.MapPost(RivalPoolHttp.Route, queue);
+        app.MapPost(RivalPoolHttp.PopulationRoute, population);
         return app;
+    }
+
+    private static async Task<IResult> Reply(HttpContext request, Func<string, string?> respond)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(request.RequestAborted);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var body = await RivalPoolHttp.Read(request.Request.Body, deadline.Token);
+            if (body is null || respond(body) is not { } reply)
+                return Results.BadRequest();
+            request.Response.Headers.CacheControl = "no-store";
+            return Results.Text(reply);
+        }
+        catch (OperationCanceledException)
+        {
+            return Results.StatusCode(408);
+        }
     }
 }

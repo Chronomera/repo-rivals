@@ -74,6 +74,7 @@ Check("Steam friends: opt-in presence, launch order, reciprocal reservations and
 Check("Steam friends: exact relay peers, private key and original transfer fences", FriendDiscoveryChecks.PrivateBootstrap);
 Check("Rivals pool: parallel FIFO, compatibility, leases, cancellation and bounded expiry", RivalPoolChecks.Reservations);
 Check("Rivals pool: same loaded mod inventory and default endpoint for blank configs", RivalPoolChecks.CompatibleMods);
+Check("Rivals population: regional queue eligibility and cross-region loadout presence", RivalPoolChecks.Population);
 Check("Rivals pool: independent accounts over real HTTP, no peers or Steam required", RivalPoolChecks.Loopback);
 Check("Internet lobby code: authenticated crew rosters, FIFO, both save seals and all-member release", InternetLobbyChecks.BothCrewsArm);
 Check("Internet Join feedback: missing, malformed, connecting, unreachable and expired codes", InternetLobbyChecks.JoinFeedback);

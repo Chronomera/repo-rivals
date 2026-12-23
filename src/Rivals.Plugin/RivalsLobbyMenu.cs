@@ -61,6 +61,7 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     private bool showSearchConsent;
 
     public bool IsOpen => IsOpenPage(page) || IsOpenPage(joinPage);
+    internal bool ShowsPopulation => IsOpenPage(page);
 
     public void AttachLobbyEntry(MenuPageLobby? stock)
     {
@@ -94,6 +95,13 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         first = (MenuButton)First.GetValue(options);
         second = (MenuButton)Second.GetValue(options);
         body = (TextMeshProUGUI)Body.GetValue(options);
+        if (lobby.RivalPoolEnabled && body)
+        {
+            CentreRow(body.rectTransform, 0f, 390f, 108f);
+            body.fontSizeMin = Mathf.Min(12f, body.fontSize);
+            body.fontSizeMax = body.fontSize;
+            body.enableAutoSizing = true;
+        }
         OptionTwo.SetValue(options, null); // The stock Back action closes the page without choosing Join.
         BindButton(first, FirstAction);
         BindButton(second, SecondAction);
@@ -423,6 +431,8 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void SetBody(string text)
     {
+        if (lobby.PopulationStatus is { } population)
+            text = $"{text}\n\n{population}";
         if (body && body.text != text)
             body.text = text;
     }

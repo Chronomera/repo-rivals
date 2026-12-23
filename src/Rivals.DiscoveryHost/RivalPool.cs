@@ -6,7 +6,9 @@ public sealed class RivalPool
 {
     private const int Capacity = 256;
     private static readonly TimeSpan Heartbeat = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan PresenceLifetime = TimeSpan.FromSeconds(30);
     private readonly Dictionary<Guid, Entry> entries = new();
+    private readonly Dictionary<Guid, (string Fingerprint, DateTimeOffset Expires)> presence = new();
     private readonly object gate = new();
     private long order;
 
@@ -82,6 +84,21 @@ public sealed class RivalPool
             Sweep(now);
     }
 
+    public RivalPoolPopulationCounts Population(RivalPoolPopulationRequest request, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            Sweep(now);
+            if (request.Publish)
+                presence[request.Session] = (request.Fingerprint, now + PresenceLifetime);
+            var playing = presence.Count(pair => pair.Key != request.Session && pair.Value.Fingerprint == request.Fingerprint);
+            int? eligible = request.Region.Length == 0 ? null : entries.Values.Count(entry =>
+                entry.Offer.Id != request.OwnOffer && entry.Forget is null && entry.Deadline.HasValue && entry.Peer is null &&
+                entry.Offer.Fingerprint == request.Fingerprint && entry.Offer.Region == request.Region);
+            return new(eligible, playing);
+        }
+    }
+
     private void Sweep(DateTimeOffset now)
     {
         foreach (var entry in entries.Values)
@@ -89,6 +106,8 @@ public sealed class RivalPool
                 End(entry, now);
         foreach (var id in entries.Where(pair => pair.Value.Forget <= now).Select(pair => pair.Key).ToArray())
             entries.Remove(id);
+        foreach (var id in presence.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
+            presence.Remove(id);
     }
 
     private static bool Compatible(Entry first, Entry second) => first != second && second.Forget is null &&

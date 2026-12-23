@@ -1,6 +1,8 @@
 const protocol = "1";
 const route = "/rivals/v1/queue";
+const populationRoute = "/rivals/v1/population";
 const heartbeat = 12_000;
+const presenceLifetime = 30_000;
 const capacity = 96;
 const bodyLimit = 320;
 const uuid = /^[0-9a-f]{32}$/;
@@ -35,6 +37,37 @@ function end(entries, entry, now) {
 
 function canPair(a, b) {
     return a !== b && a.steam !== b.steam && a.mods === b.mods && a.region === b.region && !b.forget && !b.peer;
+}
+
+function parsePopulation(body) {
+    const fields = body.split("|");
+    if (fields.length !== 6) return null;
+    const [version, mods, session, publish, region, ownOffer] = fields;
+    if (version !== protocol || !digest.test(mods) || mods !== mods.toUpperCase() || !uuid.test(session) ||
+        !/^[01]$/.test(publish) || (publish === "1" && session === empty) || !uuid.test(ownOffer) ||
+        (region ? !regionName.test(region) : ownOffer !== empty)) return null;
+    return { mods, session, publish: publish === "1", region, ownOffer };
+}
+
+async function population(db, query, now) {
+    if (query.publish) {
+        await db.prepare("DELETE FROM rivals_presence WHERE expires <= ?").bind(now).run();
+        await db.prepare(`INSERT INTO rivals_presence(session, mods, expires) VALUES (?, ?, ?)
+            ON CONFLICT(session) DO UPDATE SET mods = excluded.mods, expires = excluded.expires
+            WHERE excluded.expires >= rivals_presence.expires`).bind(
+            query.session, query.mods, now + presenceLifetime).run();
+    }
+    const { playing } = await db.prepare(`SELECT COUNT(*) AS playing FROM rivals_presence
+        WHERE mods = ? AND expires > ? AND session <> ?`).bind(query.mods, now, query.session).first();
+    let eligible = -1;
+    if (query.region) {
+        const stored = await db.prepare("SELECT body FROM rivals_queue WHERE bucket = ? AND expires > ?")
+            .bind(query.mods[0], now).first();
+        eligible = stored ? JSON.parse(stored.body).entries.filter(entry => entry.id !== query.ownOffer &&
+            entry.mods === query.mods && entry.region === query.region && !entry.forget && !entry.peer &&
+            entry.until > now && entry.seen + heartbeat > now).length : 0;
+    }
+    return [protocol, eligible, playing].join("|");
 }
 
 export function observe(state, offer, now) {
@@ -153,16 +186,23 @@ function allows(ip, now) {
 export default {
     async fetch(request, env) {
         const path = new URL(request.url).pathname;
-        if (path !== "/healthz" && path !== route) return text("R.E.P.O Rivals matchmaking", path === "/" ? 200 : 404);
-        if (path === "/healthz" && request.method !== "GET" || path === route && request.method !== "POST")
+        if (path !== "/healthz" && path !== route && path !== populationRoute)
+            return text("R.E.P.O Rivals matchmaking", path === "/" ? 200 : 404);
+        if (request.method !== (path === "/healthz" ? "GET" : "POST"))
             return text("Method unavailable", 405);
         if (!allows(request.headers.get("cf-connecting-ip"), Date.now())) return text("Retry shortly", 429);
         try {
             if (path === "/healthz") {
-                await env.DB.prepare("DELETE FROM rivals_queue WHERE expires <= ?").bind(Date.now()).run();
+                const now = Date.now();
+                await env.DB.prepare("DELETE FROM rivals_queue WHERE expires <= ?").bind(now).run();
+                await env.DB.prepare("DELETE FROM rivals_presence WHERE expires <= ?").bind(now).run();
                 return text("Rivals pool v1 ready");
             }
             const body = await readBody(request);
+            if (path === populationRoute) {
+                const query = body === null ? null : parsePopulation(body);
+                return query ? text(await population(env.DB, query, Date.now())) : text("Malformed population request", 400);
+            }
             const offer = body === null ? null : parseOffer(body);
             if (!offer) return text("Malformed offer", 400);
             const hash = await crypto.subtle.digest("SHA-256", encoder.encode(offer.lease));

@@ -22,6 +22,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
     private PhotonTransferFixture? transferFixture;
     private PreparedFixtureLaunch? fixtureLaunch;
     private InternetFixtureLaunch? internetLobby;
+    private RivalPoolPopulation? population;
     private SyntheticRivalTest? syntheticTest;
     private TestModeSelection? testMode;
     private Func<SyntheticRivalTest?>? openSolo;
@@ -70,6 +71,8 @@ public sealed class RivalsPlugin : BaseUnityPlugin
             "Offer Find rivals over Steam for private one-player crews. Searching requires explicit in-game consent each mission.");
         var rivalPool = Config.Bind("Matchmaking", "RivalsPoolUrl", "",
             "Leave blank for this build's public pool. Set off to hide Public rivals, or use a test coordinator URL. Restart after editing.");
+        var sharePresence = Config.Bind("Matchmaking", "ShareOnlinePresence", true,
+            "Count this Rivals session as online in the configured pool. Shares a temporary session ID and mod fingerprint. Turn off to keep viewing counts without contributing.");
         var a = Config.Bind("Fixture", "OriginSlotA", "", "Stock save slot for the first disposable run. Use only the folder name.");
         var b = Config.Bind("Fixture", "OriginSlotB", "", "Stock save slot for the second disposable run. Use only the folder name.");
         if (!enabled.Value && !audit.Value && !isolatedSaves.Value && !NativeOriginSaves.IsDisposableProfile())
@@ -109,9 +112,12 @@ public sealed class RivalsPlugin : BaseUnityPlugin
                 if ((live.Value || modes.DebugMenuEnabled) && !string.IsNullOrWhiteSpace(invitation.Value))
                     openPrepared = () => PreparedFixtureLaunch.Open(invitation.Value, lobbyCode.Value, () => chance.Value,
                         TimeSpan.FromSeconds(preGameSeconds.Value), TimeSpan.FromSeconds(queueSeconds.Value), DateTimeOffset.UtcNow, Logger);
+                var loadout = new RivalsModLoadout(Logger);
+                if (RivalPoolHttp.ResolveEndpoint(rivalPool.Value, PublicPoolOrigin()) is { } endpoint)
+                    population = new RivalPoolPopulation(endpoint, loadout, () => sharePresence.Value);
                 openInternet = () => InternetFixtureLaunch.Open(TimeSpan.FromSeconds(preGameSeconds.Value), TimeSpan.FromSeconds(queueSeconds.Value),
                     () => chance.Value, () => transferFixture is null && fixtureLaunch?.BlocksModeSwitch != true, SelectInternetLobby, Logger,
-                    localDiscovery.Value, friendDiscovery.Value, RivalPoolHttp.ResolveEndpoint(rivalPool.Value, PublicPoolOrigin()));
+                    localDiscovery.Value, friendDiscovery.Value, loadout, population);
                 saveMode = mode =>
                 {
                     var autoSave = Config.SaveOnConfigSet;
@@ -348,6 +354,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         }
 
         var now = DateTimeOffset.UtcNow;
+        population?.Poll(now, internetLobby?.PopulationView);
         syntheticTest?.Update();
         fixtureLaunch?.Poll(this, now);
         internetLobby?.Poll(this, now);
@@ -414,6 +421,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        population?.Dispose();
         syntheticTest?.Dispose();
         fixtureLaunch?.Dispose();
         internetLobby?.Dispose();

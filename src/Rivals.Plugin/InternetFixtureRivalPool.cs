@@ -1,3 +1,4 @@
+using Photon.Pun;
 using Rivals.Rules;
 
 namespace Rivals.Plugin;
@@ -14,8 +15,12 @@ internal sealed partial class InternetFixtureLaunch
         public Guid PeerOffer { get; set; }
     }
 
-    private Uri? RivalPoolEndpoint { get; }
-    internal bool RivalPoolEnabled => RivalPoolEndpoint is not null;
+    private Uri? RivalPoolEndpoint => population?.QueueEndpoint;
+    internal bool RivalPoolEnabled => population is not null;
+    internal string? PopulationStatus => population?.Status;
+    internal (string Region, Guid OwnOffer)? PopulationView => population is null || !menu.ShowsPopulation ? null :
+        PhotonNetwork.IsConnected && !PhotonNetwork.OfflineMode && PhotonNetwork.CloudRegion is { Length: > 0 } region
+            ? (region, friendSearch?.Pool?.Offer.Id ?? Guid.Empty) : ("", Guid.Empty);
 
     private void PollRivalPool(FriendSearch search, RivalPoolSearch pool, DateTimeOffset now)
     {

@@ -19,6 +19,8 @@ Start searching from each private lobby, then press **Start Game** during the sa
 
 The shared pool stores expiring queue records with Steam IDs, region and mod fingerprints. Only reserved peers receive each other's Steam ID and offer ID. The pool sees claimed Steam IDs and the relay verifies identities before game data is exchanged. Rivals also checks blocks, measured latency and the private room and save fences during transfer. Keep using disposable runs until real Steam and Photon transfer has been verified. [Public pool health](https://repo-rivals-matchmaking.daringniche5.chatgpt.site/healthz).
 
+The F7 panel refreshes **Eligible queue** every two seconds while open. It counts compatible, unreserved tickets that have launched in your Photon region. **Compatible online** counts other sessions with your exact loadout across all regions. Presence uses a random session ID and mod fingerprint, refreshes every ten seconds, and expires after 30 seconds. `ShareOnlinePresence = false` keeps the counts available while disabling presence uploads. The hosted Worker needs `src/Rivals.PublicPool/drizzle/0001_presence.sql` applied before deploying its new population route.
+
 For a local operator trial, run `dotnet ./Rivals.DiscoveryHost.dll` from the separate coordinator ZIP using the ASP.NET Core 11 runtime. Set `RivalsPoolUrl = http://127.0.0.1:38751` under `[Matchmaking]` and restart the modded game. The coordinator stays on loopback. Leave the setting blank on the release build for the hosted pool.
 
 ## Find Steam friends without exchanging codes

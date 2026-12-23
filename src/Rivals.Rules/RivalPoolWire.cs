@@ -48,9 +48,45 @@ public readonly record struct RivalPoolReply(RivalPoolStatus Status, ulong Peer 
     }
 }
 
+public readonly record struct RivalPoolPopulationRequest(string Fingerprint, Guid Session, bool Publish,
+    string Region = "", Guid OwnOffer = default)
+{
+    public bool Valid => new RunSaveStamp(Fingerprint, Fingerprint).Valid && (!Publish || Session != Guid.Empty) &&
+        Region is { Length: <= 30 } && Region.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-') &&
+        (Region.Length > 0 || OwnOffer == Guid.Empty);
+
+    public string Encode() => $"1|{Fingerprint}|{Session:N}|{(Publish ? 1 : 0)}|{Region}|{OwnOffer:N}";
+
+    public static RivalPoolPopulationRequest? Decode(string value)
+    {
+        if (value.Split('|') is not ["1", var fingerprint, var session, "0" or "1", var region, var ownOffer] parts ||
+            !Guid.TryParseExact(session, "N", out var id) || !Guid.TryParseExact(ownOffer, "N", out var offer))
+            return null;
+        var request = new RivalPoolPopulationRequest(fingerprint, id, parts[3] == "1", region, offer);
+        return request.Valid ? request : null;
+    }
+}
+
+public readonly record struct RivalPoolPopulationCounts(int? Eligible, int Playing)
+{
+    public string Encode() => FormattableString.Invariant($"1|{Eligible ?? -1}|{Playing}");
+
+    public static RivalPoolPopulationCounts? Decode(string value)
+    {
+        if (value.Split('|') is not ["1", var eligible, var playing] ||
+            !int.TryParse(playing, NumberStyles.None, CultureInfo.InvariantCulture, out var online))
+            return null;
+        if (eligible == "-1")
+            return new(null, online);
+        return int.TryParse(eligible, NumberStyles.None, CultureInfo.InvariantCulture, out var queued)
+            ? new(queued, online) : null;
+    }
+}
+
 public static class RivalPoolHttp
 {
     public const string Route = "/rivals/v1/queue";
+    public const string PopulationRoute = "/rivals/v1/population";
     private const int Limit = 320;
     private static readonly Lazy<HttpClient> Client = new(() =>
         new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }));
@@ -68,7 +104,13 @@ public static class RivalPoolHttp
         return new Uri(uri, Route);
     }
 
-    public static async Task<RivalPoolReply?> Send(Uri endpoint, RivalPoolOffer offer, CancellationToken cancel)
+    public static Task<RivalPoolReply?> Send(Uri endpoint, RivalPoolOffer offer, CancellationToken cancel) =>
+        Send(endpoint, offer.Encode(), RivalPoolReply.Decode, cancel);
+
+    public static Task<RivalPoolPopulationCounts?> Population(Uri queueEndpoint, RivalPoolPopulationRequest request, CancellationToken cancel) =>
+        Send(new Uri(queueEndpoint, PopulationRoute), request.Encode(), RivalPoolPopulationCounts.Decode, cancel);
+
+    private static async Task<T?> Send<T>(Uri endpoint, string body, Func<string, T?> decode, CancellationToken cancel) where T : struct
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -76,14 +118,14 @@ public static class RivalPoolHttp
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
-                Content = new StringContent(offer.Encode(), Encoding.UTF8, "text/plain")
+                Content = new StringContent(body, Encoding.UTF8, "text/plain")
             };
             using var reply = await Client.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentLength > Limit)
                 return null;
             using var stream = await reply.Content.ReadAsStreamAsync().ConfigureAwait(false);
             var value = await Read(stream, deadline.Token).ConfigureAwait(false);
-            return value is null ? null : RivalPoolReply.Decode(value);
+            return value is null ? null : decode(value);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
         {

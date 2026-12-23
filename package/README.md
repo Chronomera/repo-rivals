@@ -20,6 +20,8 @@ Start your missions close together. From **Start Game**, the first crew waits up
 
 Searching is for the **next mission**. Choose **Stop searching** to cancel.
 
+The **Rivals multiplayer** panel (F7) shows **Eligible queue** for other players with your exact mod loadout who are waiting for a match in your Photon region. **Compatible online** counts other active Rivals sessions with that loadout across all regions, including players who are outside the queue. While Rivals is enabled, it sends a temporary session ID and mod fingerprint to the configured pool. Set `ShareOnlinePresence = false` under `[Matchmaking]` in `BepInEx/config/repo.rivals.cfg` to view counts without contributing your session.
+
 ## In a shared mission
 
 - **Follow your own objectives.** Your map and quota tracker show your crew’s extractors. Nearby rival equipment has an ownership warning. Carry your loot to your own pad for credit.
