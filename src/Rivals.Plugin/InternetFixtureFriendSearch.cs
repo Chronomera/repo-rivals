@@ -46,10 +46,10 @@ internal sealed partial class InternetFixtureLaunch
             BeginAutomaticSearch(endpoint);
     }
 
-    private void BeginAutomaticSearch(Uri? endpoint)
+    private bool BeginAutomaticSearch(Uri? endpoint, bool refreshLoadout = true)
     {
         if (HasCode || Searching || BlocksMovement)
-            return;
+            return false;
         if (!canSelectInternet() || !SteamClient.IsValid || !SteamClient.IsLoggedOn ||
             !PhotonNetwork.IsMasterClient || !StockMissionBootstrap.InModeSwitchStaging() ||
             PhotonNetwork.CurrentRoom is not { IsOffline: false, IsVisible: false, PlayerCount: 1 } room ||
@@ -57,11 +57,11 @@ internal sealed partial class InternetFixtureLaunch
             !platform.TryReadSteamOrigin(out var steamLobby, out var owner) || owner != SteamClient.SteamId)
         {
             message = "Find rivals needs an online Steam session and a one-player private lobby in staging.";
-            return;
+            return false;
         }
 
-        if (!ReadModCompatibility())
-            return;
+        if (!ReadModCompatibility(refreshLoadout))
+            return false;
         using var bytes = new MemoryStream(Encoding.UTF8.GetBytes(compatibility + "\n" + mission.Asset));
         var now = DateTimeOffset.UtcNow;
         var ticket = new FriendDiscoveryTicket(Guid.NewGuid(), endpoint is null ? RunSaveStamp.Digest(bytes) : compatibility,
@@ -69,7 +69,7 @@ internal sealed partial class InternetFixtureLaunch
         if (!ticket.IsFresh(now.ToUnixTimeMilliseconds()))
         {
             message = "The current private lobby is ineligible for Find rivals.";
-            return;
+            return false;
         }
         selectedInternet();
         origin = snapshot;
@@ -79,11 +79,14 @@ internal sealed partial class InternetFixtureLaunch
             new RivalPoolOffer(ticket.Id, Guid.NewGuid(), snapshot.Owner, ticket.BuildAndMap, ticket.Region));
         friendSearch = new FriendSearch(room, snapshot, steamLobby, ticket, pool);
         message = endpoint is null ? "Searching Steam friends for your next mission." : "Searching the Rivals pool for your next mission.";
+        return true;
     }
 
     internal void StopSearch()
     {
-        if (CanStopSearch)
+        if (RunSearchActive)
+            EndRunSearch();
+        else if (CanStopSearch)
             Stop(null);
     }
 

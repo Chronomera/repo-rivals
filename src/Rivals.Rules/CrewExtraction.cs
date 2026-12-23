@@ -413,17 +413,21 @@ public sealed class CrewExtractionLedger
 
     public CrewObjective Objective(Guid crew) => objectives.TryGetValue(crew, out var objective) ? objective : default;
 
+    public int PaidBonus(Guid crew)
+    {
+        var dollars = bonus is { Paid: true } lift && lift.Crew == crew ? lift.Dollars : 0;
+        if (tram.TryGetValue(crew, out var shipment) && shipment.Paid)
+            dollars += shipment.Dollars;
+        return dollars + shipments.Where(cargo => cargo.Crew == crew && cargo.Paid).Sum(cargo => cargo.Dollars);
+    }
+
     private CrewObjective Project(Guid crew, CrewQuota quota)
     {
         var points = entries.Values.Where(entry => entry.Point.Crew == crew).ToArray();
         var complete = points.Where(entry => entry.Phase == CrewExtractionPhase.Complete).ToArray();
         var active = points.SingleOrDefault(entry => entry.Phase is CrewExtractionPhase.Open or CrewExtractionPhase.Committing);
-        var bonusDollars = bonus is { Paid: true } lift && lift.Crew == crew ? lift.Dollars : 0;
-        if (tram.TryGetValue(crew, out var shipment) && shipment.Paid)
-            bonusDollars += shipment.Dollars;
-        bonusDollars += shipments.Where(cargo => cargo.Crew == crew && cargo.Paid).Sum(cargo => cargo.Dollars);
         return new CrewObjective(quota.Points, complete.Length, quota.Total, complete.Length * quota.PerPoint,
-            complete.Sum(entry => entry.Payout) + bonusDollars, active?.Point.View ?? 0, active?.Point.Goal ?? 0, active?.Sample ?? 0);
+            complete.Sum(entry => entry.Payout) + PaidBonus(crew), active?.Point.View ?? 0, active?.Point.Goal ?? 0, active?.Sample ?? 0);
     }
 
     public bool Accept(Guid sender, CrewExtractionPacket packet)

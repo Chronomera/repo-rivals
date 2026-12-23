@@ -8,14 +8,16 @@ public enum PrivateControlKind : byte
     MissionLoaded, MissionTruckReady, WorldOffered, WorldStaged, TruckSiteOffered, TruckSiteReady, TruckSiteReleased,
     ShopOffered, ShopReady, ShopTravel, ShopLoaded, ReturnRouteSeen,
     MissionRefused, MissionReleased, MissionRollback, MissionRollbackReady, MissionRollbackStart,
-    CrewWipeAccepted = 30, CrewSurrenderOpened, CrewSurrenderBallot, CrewSurrenderStarted, CrewSurrenderClosed, CrewSurrenderAccepted
+    CrewWipeAccepted = 30, CrewSurrenderOpened, CrewSurrenderBallot, CrewSurrenderStarted, CrewSurrenderClosed, CrewSurrenderAccepted,
+    ReconnectCheck, ReconnectSeen, ReconnectRelease
 }
 
 // The actor identity is obtained from Photon, never from these bytes. Save seals include
 // neither a save payload nor a filesystem path.
 public readonly record struct PrivateControlPacket(PrivateControlKind Kind, Guid Encounter, Guid Room, Guid Action,
     int Epoch = 0, string Digest = "", RunSaveStamp Save = default, Guid Target = default, int ValuableView = 0, int EnemyView = 0,
-    CrewEntranceSite TruckSite = default, string Shop = "", int Level = -1, int VoteRevision = 0, bool VoteYes = false, int VoteTime = 0)
+    CrewEntranceSite TruckSite = default, string Shop = "", int Level = -1, int VoteRevision = 0, bool VoteYes = false, int VoteTime = 0,
+    int LedgerRevision = 0)
 {
     private const int Magic = 0x52565231;
     private const byte Revision = 1;
@@ -65,6 +67,11 @@ public readonly record struct PrivateControlPacket(PrivateControlKind Kind, Guid
             case PrivateControlKind.ArmMaster:
             case PrivateControlKind.MasterArmed:
                 writer.Write(Epoch);
+                break;
+            case PrivateControlKind.ReconnectCheck or PrivateControlKind.ReconnectSeen or PrivateControlKind.ReconnectRelease:
+                writer.Write(Epoch);
+                writer.Write(LedgerRevision);
+                writer.Write(Digest);
                 break;
             case PrivateControlKind.CrewWipeAccepted or PrivateControlKind.CrewSurrenderOpened or PrivateControlKind.CrewSurrenderBallot or
                 PrivateControlKind.CrewSurrenderStarted or PrivateControlKind.CrewSurrenderClosed or PrivateControlKind.CrewSurrenderAccepted:
@@ -129,6 +136,8 @@ public readonly record struct PrivateControlPacket(PrivateControlKind Kind, Guid
                     EnemyView = reader.ReadInt32(), Target = ReadId()
                 },
                 PrivateControlKind.ArmMaster or PrivateControlKind.MasterArmed => message with { Epoch = reader.ReadInt32() },
+                PrivateControlKind.ReconnectCheck or PrivateControlKind.ReconnectSeen or PrivateControlKind.ReconnectRelease =>
+                    message with { Epoch = reader.ReadInt32(), LedgerRevision = reader.ReadInt32(), Digest = reader.ReadString() },
                 PrivateControlKind.CrewWipeAccepted or PrivateControlKind.CrewSurrenderClosed =>
                     message with { Epoch = reader.ReadInt32(), Target = ReadId() },
                 PrivateControlKind.CrewSurrenderOpened =>
@@ -175,6 +184,8 @@ public readonly record struct PrivateControlPacket(PrivateControlKind Kind, Guid
                 ValuableView >= 0 && EnemyView >= 0 && (EnemyView == 0 || ValuableView > 0 && ValuableView != EnemyView) &&
                 (ValuableView == 0 ? Target == Guid.Empty : Target != Guid.Empty),
             PrivateControlKind.ArmMaster or PrivateControlKind.MasterArmed => Epoch > 0,
+            PrivateControlKind.ReconnectCheck or PrivateControlKind.ReconnectSeen or PrivateControlKind.ReconnectRelease =>
+                Epoch > 0 && LedgerRevision >= 0 && new RunSaveStamp(Digest, Digest).Valid,
             PrivateControlKind.CrewWipeAccepted or PrivateControlKind.CrewSurrenderClosed =>
                 Epoch > 0 && Target != Guid.Empty,
             PrivateControlKind.CrewSurrenderOpened => Epoch > 0 && Target != Guid.Empty && VoteRevision >= 0,

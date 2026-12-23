@@ -17,8 +17,8 @@ internal sealed class PhotonTruckDeparture : IDisposable
     private static readonly List<PhotonTruckDeparture> active = new();
     private static readonly Harmony harmony = new(RivalsPlugin.Id + ".truck-departure");
     private readonly PrivateRoom expectedRoom;
-    private readonly Room room;
-    private readonly IReadOnlyDictionary<Guid, Player> members;
+    private Room room;
+    private IReadOnlyDictionary<Guid, Player> members;
     private readonly Dictionary<int, Guid> memberByActor;
     private readonly Guid local;
     private readonly int originalMaster;
@@ -97,6 +97,11 @@ internal sealed class PhotonTruckDeparture : IDisposable
     public Guid Truck => truck;
     public StockTruckSeal Seal => seal;
     public bool Closing => Current is { Phase: not DeparturePhase.Aborted };
+    internal void RebindRoom(Room rebound, IReadOnlyDictionary<Guid, Player> actors)
+    {
+        room = rebound;
+        members = actors;
+    }
 
     private Departure? Request(Guid crewAuthority, bool crewReady, DateTimeOffset now)
     {

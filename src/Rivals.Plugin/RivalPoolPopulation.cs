@@ -56,7 +56,7 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
         var fingerprint = loadout.Read();
         if (!fingerprint.IsCompleted)
             return;
-        if (fingerprint.GetAwaiter().GetResult() is not { } mods)
+        if (fingerprint.GetAwaiter().GetResult() is not { } profile)
         {
             counts = null;
             unavailable = true;
@@ -68,7 +68,7 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
             nextHeartbeat = now.AddSeconds(10);
         nextRead = now.AddSeconds(2);
         requestView = view;
-        var request = new RivalPoolPopulationRequest(mods, sharing ? session : Guid.Empty, publish,
+        var request = new RivalPoolPopulationRequest(profile.Fingerprint, sharing ? session : Guid.Empty, publish,
             view?.Region ?? "", view?.OwnOffer ?? Guid.Empty);
         pending = RivalPoolHttp.Population(queueEndpoint, request, cancel.Token);
     }

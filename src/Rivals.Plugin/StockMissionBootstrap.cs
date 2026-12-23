@@ -36,7 +36,7 @@ internal sealed class StockMissionBootstrap : IDisposable
     internal static readonly ProbeTarget RegisterMapGeometry = new("Map", "GenerationAdd", "crew_truck_minimap", "UnityEngine.Component");
     private readonly Harmony harmony = new(RivalsPlugin.Id + ".stock-mission");
     private readonly RunManager run;
-    private readonly Room room;
+    private Room room;
     private readonly Level level;
     private readonly Level originLevel;
     private readonly int originTier;
@@ -81,6 +81,12 @@ internal sealed class StockMissionBootstrap : IDisposable
         ListedLevels.GetValue(RunManager.instance) is List<Level> levels && levels.Contains(level) ? level : null;
 
     public static bool InMatchmakingStaging() => RunManager.instance && (SemiFunc.RunIsLobbyMenu() || SemiFunc.RunIsLobby());
+
+    internal static bool InTruckStaging() => RunManager.instance && SemiFunc.RunIsLobby();
+
+    internal static bool AtMainMenu() => RunManager.instance &&
+        MainMenu.GetValue(RunManager.instance) is Level menu && menu &&
+        ReferenceEquals(CurrentLevel.GetValue(RunManager.instance), menu);
 
     internal static bool InModeSwitchStaging()
     {
@@ -187,6 +193,7 @@ internal sealed class StockMissionBootstrap : IDisposable
     public StockTruckSeal? SecondaryTruck => entrances.SecondaryTruck;
     public Guid PrimaryCrew => entrances.PrimaryCrew;
     public void BindExtraction(StockCrewExtraction extraction) => extractionHooks!.Bind(extraction);
+    internal void RebindRoom(Room rebound) => room = rebound;
     public bool HasSpawnedBudget(long quota) => GeneratedMission &&
         extractionHooks?.HasSpawnedBudget(SceneManager.GetActiveScene().handle, quota) == true;
 

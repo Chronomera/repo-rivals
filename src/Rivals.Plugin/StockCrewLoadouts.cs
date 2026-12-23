@@ -50,6 +50,7 @@ internal sealed class StockCrewLoadouts(PrivateRoom expected, Guid local, IReadO
     private IReadOnlyDictionary<Guid, PlayerAvatar>? avatars;
     private IReadOnlyDictionary<Guid, StockTruckSeal>? trucks;
     private Room? room;
+    internal void RebindRoom(Room rebound) => room = rebound;
     private Scene scene;
     private bool installed;
 

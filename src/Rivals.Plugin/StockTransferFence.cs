@@ -269,7 +269,8 @@ internal sealed class StockTransferFence
     private static bool AllowReturnLoad(StatsManager __instance, string __0) => active is null ||
         (__instance == StatsManager.instance && active.permittedLoad is { } slot && __0 == slot);
 
-    private static bool AllowStockMasterChange(Player __0) => active?.ObserveExpectedMaster(__0) != true;
+    private static bool AllowStockMasterChange(Player __0) => active?.ObserveExpectedMaster(__0) != true &&
+        !PhotonTransferFixture.GuardReconnectMasterChange(__0);
 
     private static IEnumerable<CodeInstruction> RouteJoinNotice(IEnumerable<CodeInstruction> instructions)
     {

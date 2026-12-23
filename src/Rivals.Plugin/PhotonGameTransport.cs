@@ -16,7 +16,8 @@ internal static class PhotonGameTransport
             !authenticatedIds.TryGetValue(localMember, out var localUser) || localUser != PhotonNetwork.LocalPlayer?.UserId)
             return false;
 
-        var enter = PhotonRoomContract.Prepare(leg, localMember, PhotonNetwork.CloudRegion, authenticatedIds);
+        var enter = PhotonRoomContract.Prepare(leg, localMember, PhotonNetwork.CloudRegion, authenticatedIds,
+            reserveDisconnectedSeats: leg.Room == fence.Encounter);
         if (enter is null || !fence.ClaimRoomOperation(leg, now))
             return false;
 

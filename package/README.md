@@ -18,7 +18,9 @@ Two crews can loot the same building in separate R.E.P.O. runs. Each crew brings
 
 Start your missions close together. From **Start Game**, the first crew waits up to **60 seconds** by default. On later missions, search while you're in the truck before launch. The wait there is **10 seconds** by default. If the window runs out, you continue your own mission. Your regular lobbies stay private.
 
-Searching is for the **next mission**. Choose **Stop searching** to cancel.
+Choose **Find rivals → Public rivals** for the next mission or **Find rivals → Entire run** to search at each eligible truck staging stop. **Rival crew ready** appears when a compatible crew is searching. Launch from the truck to queue. **Stop run search** turns off the opt-in. Leaving the run or losing it also clears the opt-in.
+
+Private codes show build, Photon region, and mod-loadout mismatches. Open **Compare mods → Share mod list** on both clients to compare plugin IDs, versions, and files. **Copy details** copies the differences.
 
 The **Rivals multiplayer** panel (F7) shows **Eligible queue** for other players with your exact mod loadout who are waiting for a match in your Photon region. **Compatible online** counts other active Rivals sessions with that loadout across all regions, including players who are outside the queue. While Rivals is enabled, it sends a temporary session ID and mod fingerprint to the configured pool. Set `ShareOnlinePresence = false` under `[Matchmaking]` in `BepInEx/config/repo.rivals.cfg` to view counts without contributing your session.
 
@@ -28,7 +30,8 @@ The **Rivals multiplayer** panel (F7) shows **Eligible queue** for other players
 - **Cart controls belong to their crew.** You can still grab and move a rival cart. The small **RIVAL CART** label identifies its powered handle.
 - **Leave in your own truck.** Once your crew finishes its quota, you can leave and progress your run. The other crew can keep playing.
 - **If your whole crew goes down**, you can wait for a rescue or open **Esc → Vote surrender**. You can retract your vote. Half the crew starts a 30-second countdown, everyone voting yes ends the run immediately, and a revive clears the vote.
-- **See who shared the map.** **Rival crew left** appears when the other crew leaves. The **Last map** recap shows the starting size of each crew as you leave.
+- **Return after a brief disconnect.** Rivals holds your original seat and attempts to rejoin while the game stays open. The shared mission pauses until the room and payouts are verified. Rejoining is available during active play, before a crew starts departing.
+- **See how each crew did.** **Rival crew left** appears when the other crew leaves. **Last map** shows each crew's starting size, extracted value, bonus payouts, rescued players, and departure outcome.
 
 ### Rival warnings
 

@@ -39,7 +39,7 @@ internal sealed class StockCrewLife : IDisposable
     private static readonly object Open = Enum.Parse(HealerState.FieldType, "Open");
     private static readonly object Closing = Enum.Parse(HealerState.FieldType, "Closing");
 
-    private readonly Room room;
+    private Room room;
     private readonly PrivateRoom expected;
     private readonly Scene scene;
     private readonly StockCrewExtraction scoring;
@@ -159,6 +159,7 @@ internal sealed class StockCrewLife : IDisposable
     public bool HasRescuer(Guid crew) => crews.Any(pair => pair.Value != crew && Living(pair.Key));
 
     public int RevivalRevision(Guid crew) => revivalRevisions.GetValueOrDefault(crew);
+    internal void RebindRoom(Room rebound) => room = rebound;
 
     public void ConfirmLoss(Guid crew) => losses.Add(crew);
 

@@ -27,6 +27,32 @@ internal static class InternetLobbyChecks
             "An unanswered connection, a lost host, and explicit expiration need separate feedback.");
     }
 
+    public static void InviteDiagnostics()
+    {
+        var secret = Guid.NewGuid();
+        var own = new InviteCompatibility(secret, Build, Build, "us", Guid.NewGuid());
+        var peer = own with { Consent = Guid.NewGuid() };
+        Need(InternetLobbyWire.DecodeInviteCompatibility(InternetLobbyWire.Encode(own)) == own &&
+            own.Difference(peer with { GameBuild = new string('B', 64) })?.Contains("builds") == true &&
+            own.Difference(peer with { Region = "eu" })?.Contains("regions") == true &&
+            own.Difference(peer with { Fingerprint = new string('B', 64) })?.Contains("loadouts") == true,
+            "A private invite probe should identify build, region and loadout differences without sending plugin names.");
+        var remote = new InviteModList(secret, peer.Consent, own.Consent,
+            [new("repo.rivals", "0.1.44", Build), new("their.example", "1.0", Build)]);
+        var decoded = InternetLobbyWire.DecodeInviteMods(InternetLobbyWire.Encode(remote));
+        Need(decoded?.Agreed(own, peer) == true && !decoded.Agreed(own with { Consent = Guid.Empty }, peer) &&
+            !decoded.Agreed(own, peer with { Consent = Guid.NewGuid() }) &&
+            !decoded.Agreed(own, peer with { Secret = Guid.NewGuid() }),
+            "An invite catalog requires two current, matching consent tokens and the correct code.");
+        var diffs = InviteModList.Differences(
+            [new("repo.rivals", "0.1.43", Build), new("my.example", "1.0", Build)], decoded!.Plugins);
+        Need(diffs.Length == 3 && diffs.Any(item => item.Contains("Only on your profile") && item.Contains("my.example")) &&
+            diffs.Any(item => item.Contains("Only on their profile") && item.Contains("their.example")) &&
+            diffs.Any(item => item.Contains("0.1.43") && item.Contains("0.1.44")) &&
+            InternetLobbyWire.DecodeInviteMods(InternetLobbyWire.Encode(remote with { Plugins = [remote.Plugins[0], remote.Plugins[0]] })) is null,
+            "An agreed comparison must identify missing and different versions and reject ambiguous catalogs.");
+    }
+
     public static void BothCrewsArm()
     {
         // A teammate hosts the rendezvous. The stock authority of B leaves first.

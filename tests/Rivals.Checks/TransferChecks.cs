@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mono.Cecil;
 using Photon.Realtime;
 using Rivals.Plugin;
 using Rivals.Rules;
@@ -224,6 +225,11 @@ internal static class TransferChecks
             op.ExpectedUsers.SequenceEqual(new[] { approved[b] }), "Private Photon room options or slot reservation differed.");
         var join = PhotonRoomContract.Prepare(create with { Move = RoomMove.Join }, b, room.Region, approved)!;
         Check(join.RoomName == op.RoomName && join.RoomOptions is null && join.ExpectedUsers is null, "Join changed the room contract or its reservations.");
+        var reconnect = PhotonRoomContract.Prepare(create, a, room.Region, approved, reserveDisconnectedSeats: true)!;
+        Check(reconnect.RoomOptions.PlayerTtl == EncounterReconnect.SeatLifetimeMs &&
+            reconnect.RoomOptions.EmptyRoomTtl == EncounterReconnect.SeatLifetimeMs &&
+            !reconnect.RoomOptions.IsVisible && reconnect.RoomOptions.CleanupCacheOnLeave,
+            "An encounter should retain inactive seats and keep its private admission rules.");
         Check(PhotonRoomContract.Prepare(create, b, "other-region", approved) is null, "Wrong Photon region was accepted.");
         Check(PhotonRoomContract.Prepare(create, a, room.Region, new Dictionary<Guid, string> { [a] = "same", [b] = "same" }) is null,
             "Duplicate authenticated IDs got separate seats.");
@@ -236,10 +242,66 @@ internal static class TransferChecks
         Check(PhotonRoomContract.VerifyRoster(echo, room, room.Region, actualIds) is null, "An unapproved actor passed the roster gate.");
         echo.StorePlayer(new Actor(8, approved[b], inactive: true));
         Check(PhotonRoomContract.VerifyRoster(echo, room, room.Region, actualIds) is null, "An inactive actor passed the active roster gate.");
+        Check(PhotonRoomContract.ReadActors(echo, actualIds, allowInactive: true)?[b].IsInactive == true,
+            "Reconnect identity checks must distinguish reserved actors from active admission.");
         echo.StorePlayer(new Actor(8, approved[b]));
         var verified = PhotonRoomContract.VerifyRoster(echo, room, room.Region, actualIds);
         Check(verified?[a].ActorNumber == 4 && verified[b].ActorNumber == 8, "Actual Photon room membership was not mapped back to stable member IDs.");
         Check(PhotonRoomContract.VerifyRoster(echo, room with { Encounter = Guid.NewGuid() }, room.Region, actualIds) is null, "An unrelated encounter room passed.");
+    }
+
+    public static void ReconnectReservation()
+    {
+        var host = new EncounterSeat(4, "verified-host");
+        var guest = new EncounterSeat(8, "verified-guest");
+        var start = DateTimeOffset.UnixEpoch;
+        var reservation = new EncounterReconnect([host, guest], host.Actor);
+        var inactiveGuest = guest with { Inactive = true };
+        Check(reservation.Matches([host, inactiveGuest], requireActive: false) &&
+            !reservation.Matches([host, inactiveGuest], requireActive: true) &&
+            reservation.Matches([host, guest], requireActive: true) &&
+            !reservation.Matches([host, guest with { Actor = 9 }], requireActive: false) &&
+            !reservation.Matches([host, guest with { User = host.User }], requireActive: false) &&
+            !reservation.Matches([host], requireActive: false),
+            "Only the original authenticated actor may reclaim its seat, and all seats must return before release.");
+        reservation.Begin(start);
+        reservation.Begin(start.AddSeconds(15));
+        Check(!reservation.Expired(start.AddSeconds(31)) && reservation.Expired(start + EncounterReconnect.AttemptWindow),
+            "A repeated disconnect must not extend the hold.");
+        reservation.Finish();
+        Check(reservation.Deadline is null, "A verified reconnect must clear its deadline.");
+
+        var probe = new PrivateControlPacket(PrivateControlKind.ReconnectCheck, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            2, new string('A', 64), LedgerRevision: 12);
+        foreach (var kind in new[] { PrivateControlKind.ReconnectCheck, PrivateControlKind.ReconnectSeen, PrivateControlKind.ReconnectRelease })
+        {
+            var packet = probe with { Kind = kind };
+            Check(PrivateControlPacket.Decode(packet.Encode()) == packet && PrivateControlPacket.Decode(packet.Encode()[..^1]) is null,
+                "A reconnect proof must retain the encounter, wave, authority epoch and extraction revision.");
+        }
+    }
+
+    public static void PinnedReconnectBindings(string managed, string plugin)
+    {
+        using var sdk = AssemblyDefinition.ReadAssembly(Path.Combine(managed, "PhotonUnityNetworking.dll"));
+        using var stock = AssemblyDefinition.ReadAssembly(Path.Combine(managed, "Assembly-CSharp.dll"));
+        using var mod = AssemblyDefinition.ReadAssembly(plugin);
+        var pun = sdk.MainModule.GetType("Photon.Pun.PhotonNetwork");
+        var fixture = mod.MainModule.GetType("Rivals.Plugin.PhotonTransferFixture");
+        static bool Calls(MethodDefinition method, string name) => method.Body.Instructions
+            .Any(instruction => instruction.Operand is MethodReference call && call.Name == name);
+        Check(Calls(pun.Methods.Single(method => method.Name == "OnClientStateChanged"), "LeftRoomCleanup") &&
+            Calls(pun.Methods.Single(method => method.Name == "LeftRoomCleanup"), "LocalCleanupAnythingInstantiated") &&
+            pun.Methods.Any(method => method.Name == "NetworkInstantiate" && method.Parameters.Count == 2 &&
+                method.Parameters[0].ParameterType.FullName == "ExitGames.Client.Photon.Hashtable") &&
+            pun.Methods.Any(method => method.Name == "ExecuteRpc"),
+            "The pinned Photon SDK must expose the local cleanup and cache replay hooks.");
+        Check(stock.MainModule.GetType("NetworkManager").Methods.Any(method => method.Name == "OnDisconnected") &&
+            stock.MainModule.GetType("NetworkConnect").Methods.Any(method => method.Name == "OnJoinedRoom") &&
+            Calls(fixture.Methods.Single(method => method.Name == "PollEncounterReconnect"), "ReconnectAndRejoin") &&
+            !Calls(fixture.Methods.Single(method => method.Name == "PollEncounterReconnect"), "JoinRoom") &&
+            Calls(fixture.Methods.Single(method => method.Name == "BindRejoinedRoom"), "ObserveBoundArrival"),
+            "A reconnect must use the existing seat and the original save boundary instead of a fresh room join.");
     }
 
     private sealed class Actor : Player

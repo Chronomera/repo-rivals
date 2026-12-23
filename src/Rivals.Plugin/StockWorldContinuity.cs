@@ -20,7 +20,7 @@ internal sealed class StockWorldContinuity
     private static readonly FieldInfo Disabled = AccessTools.DeclaredField(typeof(PlayerAvatar), "isDisabled");
 
     private readonly PrivateRoom expected;
-    private readonly Room room;
+    private Room room;
     private readonly Guid map;
     private readonly string layout;
     private readonly Guid local;
@@ -63,6 +63,7 @@ internal sealed class StockWorldContinuity
     private bool SameScene => ReferenceEquals(PhotonNetwork.CurrentRoom, room) && !room.IsOpen && !PhotonNetwork.AutomaticallySyncScene &&
         scene == SceneManager.GetActiveScene() && StockMissionBootstrap.InGeneratedStockMission();
     public bool Settling => settlement.HasValue;
+    internal void RebindRoom(Room rebound) => room = rebound;
 
     public void Receive(Guid sender, PrivateControlPacket packet, PrivateRoomView? view)
     {
@@ -88,6 +89,7 @@ internal sealed class StockWorldContinuity
             }
             if (!AllStaged || (!gearSeparated && !(gearSeparated = fixture.ConfirmGearSeparation(settlement!.Value))))
                 return;
+            fixture.RecordMissionDeparture(settlement!.Value);
             if (released.CanDepart(local))
             {
                 if (returnRoom == Guid.Empty)

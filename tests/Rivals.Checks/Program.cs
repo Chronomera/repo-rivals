@@ -78,6 +78,8 @@ Check("Rivals population: regional queue eligibility and cross-region loadout pr
 Check("Rivals pool: independent accounts over real HTTP, no peers or Steam required", RivalPoolChecks.Loopback);
 Check("Internet lobby code: authenticated crew rosters, FIFO, both save seals and all-member release", InternetLobbyChecks.BothCrewsArm);
 Check("Internet Join feedback: missing, malformed, connecting, unreachable and expired codes", InternetLobbyChecks.JoinFeedback);
+Check("Invite diagnostics: reason-specific feedback and mutual consent for plugin lists", InternetLobbyChecks.InviteDiagnostics);
+Check("Encounter reconnect: reserved identity, one timeout and bounded payout checkpoints", TransferChecks.ReconnectReservation);
 Check("Internet lobby code: expiring exits, compatibility, disconnect and wire limits", InternetLobbyChecks.ExpirationAndIsolation);
 Check("Internet lobby code: first missions match inside a 60-second queue and expire at its cutoff", InternetLobbyChecks.FirstMissionQueues);
 Check("E04 crew rescue: scoped loss, survivor continuity and verified host transfer", CrewLifeChecks.BeamsAndRescues);
@@ -118,6 +120,8 @@ if (args.Length >= 2)
     Check("E04: installed stock healer, head rescue and arena bindings", () => CrewLifeChecks.PinnedStockBindings(args[0]));
     Check("E04 crew surrender: native pause menu and authenticated vote bindings", () => CrewLifeChecks.PinnedSurrenderMenu(args[0], args[1]));
     Check("M1 in-process SDK: private-room options and roster verification using bundled Photon", TransferChecks.PhotonRoomOptions);
+    Check("Encounter reconnect: pinned Photon rejoin, retained objects and stock callback boundaries",
+        () => TransferChecks.PinnedReconnectBindings(args[0], args[1]));
     Check("M1 internet lobby: pinned Steam Datagram Relay adapter", () => InternetLobbyChecks.PinnedSteamAdapter(args[0], args[1]));
     Check("Local discovery: stock Steam callback blocker and verified admission bindings", () => LocalDiscoveryChecks.PinnedDiscoveryBoundary(args[0], args[1]));
     Check("Steam friends: pinned presence isolation and authenticated relay bindings", () => FriendDiscoveryChecks.PinnedPresenceBoundary(args[0], args[1]));
@@ -152,13 +156,22 @@ static void MissionRecap()
     var pairLead = Guid.NewGuid();
     var partner = Guid.NewGuid();
     var original = new Dictionary<Guid, Guid> { [solo] = firstCrew, [pairLead] = secondCrew, [partner] = secondCrew };
-    var soloRecap = Rivals.Plugin.MissionCrewRecap.Capture(original, solo);
-    var pairRecap = Rivals.Plugin.MissionCrewRecap.Capture(original, pairLead);
+    var soloRecap = new Rivals.Plugin.MissionCrewRecap(original, solo);
+    var pairRecap = new Rivals.Plugin.MissionCrewRecap(original, pairLead);
+    var soloTotals = new Rivals.Plugin.MissionCrewTotals(24000, 1500, 1);
+    var pairTotals = new Rivals.Plugin.MissionCrewTotals(18000, 0, 2);
+    soloRecap.RecordDeparture(firstCrew, soloTotals, lost: false);
+    pairRecap.RecordDeparture(firstCrew, soloTotals, lost: false);
+    pairRecap.RecordDeparture(secondCrew, pairTotals, lost: true);
 
     original.Remove(solo); // Only the pair is still in the shared room.
-    Require(soloRecap.SequenceEqual(["2 crews", "Your crew  /  1 player", "Rival crew  /  2 players"]) &&
-        pairRecap.SequenceEqual(["2 crews", "Your crew  /  2 players", "Rival crew  /  1 player"]),
-        "Each crew must see its own size first and still count all crews that shared the mission.");
+    Require(soloRecap.Lines(_ => pairTotals).SequenceEqual(["2 crews", "Your crew  /  1 player  /  Extracted",
+            "$24,000 extracted · $1,500 bonus · 1 rescued", "Rival crew  /  2 players  /  Still in mission",
+            "$18,000 extracted · $0 bonus · 2 rescued"]) &&
+        pairRecap.Lines(_ => default).SequenceEqual(["2 crews", "Your crew  /  2 players  /  Crew lost",
+            "$18,000 extracted · $0 bonus · 2 rescued", "Rival crew  /  1 player  /  Extracted",
+            "$24,000 extracted · $1,500 bonus · 1 rescued"]),
+        "The recap must preserve original crew sizes, separate payouts, rescues and confirmed departure outcomes.");
 }
 
 static void LatchAndOccupancy()

@@ -27,6 +27,9 @@ internal static class NativeOriginSaves
     public static bool IsDisposableProfile() => StockRunSaveScope.ActiveRoot is not null ||
         File.Exists(Path.Combine(Application.persistentDataPath, Marker));
 
+    internal static string? SelectedRunSlot => StatsManager.instance &&
+        ActiveSlot.GetValue(StatsManager.instance) is string slot && SafeSlot(slot) ? slot : null;
+
     public static OriginCheckpoint? CaptureActiveOrigin(OriginParty party, Guid localSaveAuthority, Guid originRoom)
     {
         var stats = StatsManager.instance;

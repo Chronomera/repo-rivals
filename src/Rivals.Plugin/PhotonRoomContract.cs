@@ -15,7 +15,8 @@ internal static class PhotonRoomContract
 
     // ExpectedUsers reserves slots. The return path independently verifies the actual
     // authenticated roster before releasing generation or touching an origin run.
-    public static EnterRoomParams? Prepare(RoomLeg leg, Guid localMember, string actualRegion, IReadOnlyDictionary<Guid, string> authenticatedIds)
+    public static EnterRoomParams? Prepare(RoomLeg leg, Guid localMember, string actualRegion, IReadOnlyDictionary<Guid, string> authenticatedIds,
+        bool reserveDisconnectedSeats = false)
     {
         if (leg.Move is not (RoomMove.Create or RoomMove.Join) || leg.Room.Id == Guid.Empty || leg.Room.Encounter == Guid.Empty ||
             actualRegion != leg.Room.Region || string.IsNullOrWhiteSpace(actualRegion) || leg.Room.Seats != leg.Members.Count ||
@@ -38,8 +39,8 @@ internal static class PhotonRoomContract
                 IsVisible = false,
                 IsOpen = true,
                 MaxPlayers = leg.Room.Seats,
-                PlayerTtl = 0,
-                EmptyRoomTtl = 0,
+                PlayerTtl = reserveDisconnectedSeats ? EncounterReconnect.SeatLifetimeMs : 0,
+                EmptyRoomTtl = reserveDisconnectedSeats ? EncounterReconnect.SeatLifetimeMs : 0,
                 CleanupCacheOnLeave = true,
                 PublishUserId = true,
                 BroadcastPropsChangeToAll = true,
@@ -78,12 +79,12 @@ internal static class PhotonRoomContract
             ? ReadActors(room, approvedIdentities)
             : null;
 
-    public static IReadOnlyDictionary<Guid, Player>? ReadActors(Room room, IReadOnlyDictionary<string, Guid> approvedIdentities)
+    public static IReadOnlyDictionary<Guid, Player>? ReadActors(Room room, IReadOnlyDictionary<string, Guid> approvedIdentities, bool allowInactive = false)
     {
         var verified = new Dictionary<Guid, Player>();
         foreach (var (actor, player) in room.Players)
         {
-            if (actor <= 0 || actor != player.ActorNumber || player.IsInactive || string.IsNullOrEmpty(player.UserId) ||
+            if (actor <= 0 || actor != player.ActorNumber || !allowInactive && player.IsInactive || string.IsNullOrEmpty(player.UserId) ||
                 !approvedIdentities.TryGetValue(player.UserId, out var member) || member == Guid.Empty || !verified.TryAdd(member, player))
                 return null;
         }

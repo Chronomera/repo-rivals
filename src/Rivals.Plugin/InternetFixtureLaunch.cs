@@ -184,11 +184,12 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         return ReadModCompatibility() && OpenRelay(key, !join.HasValue, startedMessage);
     }
 
-    private bool ReadModCompatibility()
+    private bool ReadModCompatibility(bool refresh = true)
     {
-        if (loadout.Read(refresh: true).GetAwaiter().GetResult() is { } fingerprint)
+        if (loadout.Read(refresh).GetAwaiter().GetResult() is { } profile)
         {
-            compatibility = fingerprint;
+            inviteLoadout = profile;
+            compatibility = profile.Fingerprint;
             return true;
         }
         message = "Rivals could not read the loaded mod list. Your private lobby can continue.";
@@ -226,6 +227,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
     public void Poll(RivalsPlugin plugin, DateTimeOffset now)
     {
+        PollRunSearch(now);
         menu.AttachLobbyEntry(MenuPageLobby.instance);
         menu.Refresh();
         PollLocalSearch(now);
@@ -249,13 +251,25 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             while (transport.Disconnected(out var disconnected))
             {
                 peers.Remove(disconnected);
+                invitePeers.Remove(disconnected);
                 coordinator?.Disconnect(disconnected);
             }
             while (transport.Read(out var frame))
             {
+                if (!Searching && ReadInviteDiagnostics(transport, key, frame, now))
+                    continue;
                 if (coordinator is { } host)
                 {
-                    if (InternetLobbyWire.DecodeReport(frame.Packet) is not { } incoming ||
+                    var incoming = InternetLobbyWire.DecodeReport(frame.Packet);
+                    if (!Searching && incoming is not null &&
+                        incoming.Secret == key.Secret && InviteReportIncompatible(frame.Sender, incoming))
+                    {
+                        transport.Authenticate(frame.Sender);
+                        if (peers.Remove(frame.Sender))
+                            host.Disconnect(frame.Sender);
+                        continue;
+                    }
+                    if (incoming is null ||
                         (localSearch is { } automatic && (frame.Sender != automatic.ExpectedPeer ||
                             incoming.Origin is not { Seats.Length: 1 } || !AllowsLocalPeer(frame.Sender))) ||
                         (friendSearch is { } friends && (frame.Sender != friends.ExpectedPeer ||
@@ -281,7 +295,10 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             }
 
             if (!Searching)
+            {
                 TrackOrigin();
+                SendInviteDiagnostics(transport, key, now);
+            }
             if (stopped)
                 return;
             var report = new InternetLobbyReport(key.Secret, compatibility, origin, exit,
@@ -444,6 +461,8 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     private static void ObserveMissionLaunch(bool __0, bool __1, RunManager.ChangeLevelType __2, out (Room Room, TimeSpan Timeout)? __state)
     {
         __state = null;
+        if (__1 && active is { RunSearchActive: true } endingRun)
+            endingRun.EndRunSearch();
         if (active is not { stopped: false, moved: false, invitation: null, exit: null } launch ||
             (!launch.HasCode && !launch.Searching) ||
             !PhotonNetwork.IsMasterClient ||
@@ -520,6 +539,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
     private void ClearRelay()
     {
+        ClearInviteDiagnostics();
         ClearLocalSearch();
         ClearFriendSearch();
         relay?.Dispose();

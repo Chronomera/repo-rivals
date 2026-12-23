@@ -9,6 +9,8 @@ public static class InternetLobbyWire
     private const byte Revision = 1;
     private const byte Report = 1;
     private const byte State = 2;
+    private const byte InviteCheck = 3;
+    private const byte InviteMods = 4;
     private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
     public static byte[] Encode(InternetLobbyReport report) => Write(Report, writer =>
@@ -95,6 +97,50 @@ public static class InternetLobbyWire
         return new InternetLobbyState(status, plan, receipts);
     });
 
+    public static byte[] Encode(InviteCompatibility check) => Write(InviteCheck, writer =>
+    {
+        WriteId(writer, check.Secret);
+        writer.Write(check.GameBuild);
+        writer.Write(check.Fingerprint);
+        writer.Write(check.Region);
+        WriteId(writer, check.Consent);
+    });
+
+    public static InviteCompatibility? DecodeInviteCompatibility(byte[] packet) => Read(packet, InviteCheck, reader =>
+    {
+        var check = new InviteCompatibility(ReadId(reader), reader.ReadString(), reader.ReadString(), reader.ReadString(), ReadId(reader));
+        return check.Valid ? check : null;
+    });
+
+    public static byte[] Encode(InviteModList list) => Write(InviteMods, writer =>
+    {
+        WriteId(writer, list.Secret);
+        WriteId(writer, list.SenderConsent);
+        WriteId(writer, list.RecipientConsent);
+        writer.Write((ushort)list.Plugins.Length);
+        foreach (var mod in list.Plugins)
+        {
+            writer.Write(mod.Id);
+            writer.Write(mod.Version);
+            writer.Write(mod.BinaryDigest);
+        }
+    });
+
+    public static InviteModList? DecodeInviteMods(byte[] packet) => Read(packet, InviteMods, reader =>
+    {
+        var secret = ReadId(reader);
+        var sender = ReadId(reader);
+        var recipient = ReadId(reader);
+        var count = reader.ReadUInt16();
+        if (count is 0 or > InviteModList.MaximumPlugins)
+            return null;
+        var mods = new LoadedMod[count];
+        for (var i = 0; i < mods.Length; i++)
+            mods[i] = new LoadedMod(reader.ReadString(), reader.ReadString(), reader.ReadString());
+        var list = new InviteModList(secret, sender, recipient, mods);
+        return list.Valid ? list : null;
+    });
+
     private static byte[] Write(byte kind, Action<BinaryWriter> write)
     {
         using var stream = new MemoryStream();
@@ -109,7 +155,7 @@ public static class InternetLobbyWire
 
     private static T? Read<T>(byte[] packet, byte kind, Func<BinaryReader, T?> read) where T : class
     {
-        if (packet.Length is < 6 or > MaxBytes)
+        if (packet.Length is < 6 or > MaxBytes || packet[5] != kind)
             return null;
         using var stream = new MemoryStream(packet, writable: false);
         using var reader = new BinaryReader(stream, Utf8);

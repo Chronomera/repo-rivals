@@ -13,6 +13,7 @@ internal sealed partial class InternetFixtureLaunch
         public Task<RivalPoolReply?>? Pending { get; set; }
         public DateTimeOffset NextRequest { get; set; }
         public Guid PeerOffer { get; set; }
+        public bool AnnouncedReady { get; set; }
     }
 
     private Uri? RivalPoolEndpoint => population?.QueueEndpoint;
@@ -56,6 +57,7 @@ internal sealed partial class InternetFixtureLaunch
         }
         if (reply.Status != RivalPoolStatus.Reserved)
         {
+            ReportStagingAvailability(search, pool, reply.Status == RivalPoolStatus.Compatible);
             message = reply.Status == RivalPoolStatus.Compatible
                 ? "A compatible Rivals crew is searching. Launch when ready." : "Searching the Rivals pool for your next mission.";
             return;

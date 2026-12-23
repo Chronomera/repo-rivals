@@ -87,10 +87,10 @@ internal sealed class StockCrewExtraction
     private readonly CrewExtractionPlan plan;
     private readonly CrewExtractionLedger ledger;
     private readonly PrivateRoom expected;
-    private readonly Room room;
+    private Room room;
     private readonly Guid local;
     private readonly Guid localCrew;
-    private readonly IReadOnlyDictionary<Guid, Player> actors;
+    private IReadOnlyDictionary<Guid, Player> actors;
     private readonly IReadOnlyDictionary<Guid, Guid> crews;
     private readonly Dictionary<PlayerAvatar, Guid> byAvatar;
     private readonly PlayerAvatar[] ownCrew;
@@ -100,8 +100,10 @@ internal sealed class StockCrewExtraction
     private readonly Action<string> fail;
     private readonly Scene scene;
     private readonly SortedDictionary<int, CrewExtractionPacket> nextEpoch = new();
+    private readonly Queue<CrewExtractionPacket> reconnectHistory = new();
     private bool released;
     private bool freezeNewBonusCommits = true;
+    private bool reconnectHeld;
     private MissionDepartureHud? bonusNotice;
 
     private StockCrewExtraction(CrewExtractionPlan plan, PrivateRoom expected, Room room, Guid local, Guid authority,
@@ -132,6 +134,15 @@ internal sealed class StockCrewExtraction
     public Vector3 LocalTruck => localDock;
     public string LayoutDigest => plan.Digest;
     public bool Ready(Guid crew) => ledger.Objective(crew).Ready;
+    internal int Epoch => ledger.Epoch;
+    internal int LedgerRevision => ledger.Revision;
+    internal string LedgerDigest => ledger.CheckpointDigest();
+    internal void HoldForReconnect(bool hold) => reconnectHeld = hold;
+    internal void RebindRoom(Room rebound, IReadOnlyDictionary<Guid, Player> joined)
+    {
+        room = rebound;
+        actors = joined;
+    }
     internal bool FinalEnemyPressure
     {
         get
@@ -153,6 +164,11 @@ internal sealed class StockCrewExtraction
     public bool IsAlive(Guid member) => byAvatar.Any(pair => pair.Value == member && pair.Key &&
         Dead.GetValue(pair.Key) is false && Disabled.GetValue(pair.Key) is false && IsPresent(actors[member]));
     public CrewSettlement? Settlement(OriginBoundary origin, Departure departure) => ledger.Settlement(origin, departure);
+    internal (int Extracted, int Bonus) MissionEarnings(Guid crew)
+    {
+        var bonus = ledger.PaidBonus(crew);
+        return (ledger.Objective(crew).Banked - bonus, bonus);
+    }
     public bool IsLocalScreen(TruckScreenText screen) => localTruck.Screen == screen;
     public bool LocalCrewAboard
     {
@@ -547,7 +563,7 @@ internal sealed class StockCrewExtraction
         return item.Container ? original && original.TryGetComponent<ItemValuableBox>(out var box) && box.CurrentValue == 0f : !original;
     }
 
-    internal bool IsBonusAuthority => released && OwnsAuthority;
+    internal bool IsBonusAuthority => released && !reconnectHeld && OwnsAuthority;
     internal const int BonusSettlementProtocol = 2;
     private const string BonusSettlementProperty = "weightedExtractSettlementProtocol";
     internal bool IsBonusLiftReady => IsBonusAuthority && !freezeNewBonusCommits && ledger.BonusCrew == Guid.Empty &&
@@ -675,6 +691,8 @@ internal sealed class StockCrewExtraction
     private bool Publish(int point, CrewExtractionAction action, Guid actor = default, int amount = 0, int surplusView = 0,
         IReadOnlyList<ExtractionLoot>? contents = null)
     {
+        if (reconnectHeld)
+            return false;
         var packet = new CrewExtractionPacket(expected.Encounter, expected.Id, ledger.Epoch, ledger.Revision + 1, point,
             action, actor, amount, surplusView, contents ?? Array.Empty<ExtractionLoot>());
         if (!PhotonNetwork.RaiseEvent(EventCode, packet.Encode(),
@@ -682,9 +700,28 @@ internal sealed class StockCrewExtraction
             new SendOptions { Reliability = true, Encrypt = true }))
             return false;
         if (AcceptAndPresent(local, packet))
+        {
+            reconnectHistory.Enqueue(packet);
+            if (reconnectHistory.Count > 256)
+                reconnectHistory.Dequeue();
             return true;
+        }
         fail("crew_extraction_local_conflict");
         return false;
+    }
+
+    internal bool ResendFrom(int actor, int revision)
+    {
+        if (!OwnsAuthority || revision >= ledger.Revision)
+            return false;
+        var missing = reconnectHistory.Where(packet => packet.Epoch == ledger.Epoch && packet.Sequence > revision).ToArray();
+        if (missing.Length != ledger.Revision - revision)
+            return false;
+        foreach (var packet in missing)
+            if (!PhotonNetwork.RaiseEvent(EventCode, packet.Encode(), new RaiseEventOptions { TargetActors = [actor] },
+                new SendOptions { Reliability = true, Encrypt = true }))
+                return false;
+        return true;
     }
 
     private void UpdatePresentation()

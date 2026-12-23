@@ -55,10 +55,12 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     private MenuButton? second;
     private MenuButton? third;
     private MenuButton? discover;
+    private MenuButton? runSearch;
     private MenuButton? paste;
     private TextMeshProUGUI? body;
     private TextMeshProUGUI? joinHelp;
     private bool showSearchConsent;
+    private bool showComparison;
 
     public bool IsOpen => IsOpenPage(page) || IsOpenPage(joinPage);
     internal bool ShowsPopulation => IsOpenPage(page);
@@ -106,12 +108,14 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         BindButton(first, FirstAction);
         BindButton(second, SecondAction);
         third = CloneButton(second, second.transform.parent, "Back", ThirdAction);
-        if (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled || lobby.LocalSearchEnabled)
+        var row = (RectTransform)second.transform.parent;
+        row.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, lobby.RivalPoolEnabled ? 495f : 415f);
+        discover = CloneButton(second, row, "Find rivals", DiscoverAction);
+        discover.transform.SetSiblingIndex(third.transform.GetSiblingIndex());
+        if (lobby.RivalPoolEnabled)
         {
-            var row = (RectTransform)second.transform.parent;
-            row.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 415f);
-            discover = CloneButton(second, row, "Find rivals", DiscoverAction);
-            discover.transform.SetSiblingIndex(third.transform.GetSiblingIndex());
+            runSearch = CloneButton(second, row, "Entire run", RunSearchAction);
+            runSearch.transform.SetSiblingIndex(first.transform.GetSiblingIndex() + 1);
         }
         CompactHighlight(page);
         Refresh();
@@ -121,14 +125,34 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     {
         if (!IsOpenPage(page))
             return;
-        SetButton(discover, lobby.HasCode || lobby.Searching ? null : !showSearchConsent ? "Find rivals"
-            : lobby.RivalPoolEnabled && lobby.FriendSearchEnabled && lobby.LocalSearchEnabled ? "This PC" : null);
-        if (lobby.Searching)
+        showComparison &= lobby.CanCompareInvite;
+        SetButton(runSearch, showSearchConsent && !lobby.RunSearchActive && !lobby.HasCode && !lobby.Searching ? "Entire run" : null);
+        SetButton(discover, showComparison || lobby.Searching || lobby.RunSearchActive ? null :
+            lobby.CanCompareInvite ? "Compare mods" : lobby.HasCode ? null :
+            !showSearchConsent && (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled || lobby.LocalSearchEnabled) ? "Find rivals" :
+            showSearchConsent && lobby.RivalPoolEnabled && lobby.FriendSearchEnabled && lobby.LocalSearchEnabled ? "This PC" : null);
+        if (showComparison)
         {
-            SetButton(first, lobby.CanStopSearch ? "Stop searching" : null);
+            var differences = lobby.InviteDifferences();
+            SetButton(first, lobby.SharingInviteMods ? "Stop sharing" : "Share mod list");
+            SetButton(second, "Back");
+            SetButton(third, differences.Length > 0 ? "Copy details" : null);
+            SetBody(differences.Length == 0 ? lobby.InviteComparisonStatus :
+                string.Join("\n", differences.Take(4)) + (differences.Length > 4 ? "\nCopy details for the full list." : ""));
+        }
+        else if (lobby.Searching)
+        {
+            SetButton(first, lobby.RunSearchActive ? "Stop run search" : lobby.CanStopSearch ? "Stop searching" : null);
             SetButton(second, "Close");
             SetButton(third, null);
-            SetBody(lobby.Message);
+            SetBody(lobby.RunSearchActive ? $"Run matchmaking is on.\n{lobby.Message}" : lobby.Message);
+        }
+        else if (lobby.RunSearchActive)
+        {
+            SetButton(first, "Stop run search");
+            SetButton(second, "Close");
+            SetButton(third, null);
+            SetBody("Run matchmaking is on. Search resumes in eligible truck staging.");
         }
         else if (showSearchConsent)
         {
@@ -137,7 +161,7 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
             SetButton(third, lobby.RivalPoolEnabled && lobby.FriendSearchEnabled ? "Steam friends"
                 : (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled) && lobby.LocalSearchEnabled ? "This PC" : null);
             SetBody(lobby.RivalPoolEnabled
-                ? "Public rivals can pair you with non-friends in the configured Rivals pool. The pool receives your Steam ID. Your original lobby stays private. PvP and stolen loot can end your run."
+                ? "Search for one mission or choose Entire run to resume at each truck. Public rivals shares your Steam ID with the pool. Your lobby stays private. PvP and stolen loot can end your run."
                 : lobby.FriendSearchEnabled
                 ? "Steam friends playing R.E.P.O. can see that you're searching. Two private solo crews can share the next mission. PvP and stolen loot can end your run."
                 : "This Windows account only. Two private solo crews can share the next mission. PvP and stolen loot can end your run.");
@@ -148,7 +172,8 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
             SetButton(first, code is not null ? "Copy code" : lobby.CanCancelCode ? "Cancel code" : null);
             SetButton(second, "Close");
             SetButton(third, code is not null && lobby.CanCancelCode ? "Cancel code" : null);
-            SetBody(code is not null ? $"Share this code with the other crew.\n{code}\n\n{lobby.Message}" : lobby.Message);
+            var status = lobby.InviteMismatch ?? lobby.Message;
+            SetBody(code is not null ? $"Share this code with the other crew.\n{code}\n\n{status}" : status);
         }
         else
         {
@@ -162,7 +187,9 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void FirstAction()
     {
-        if (lobby.Searching)
+        if (showComparison)
+            lobby.ToggleInviteMods();
+        else if (lobby.Searching || lobby.RunSearchActive)
             lobby.StopSearch();
         else if (showSearchConsent)
         {
@@ -185,7 +212,12 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void SecondAction()
     {
-        if (lobby.HasCode || lobby.Searching)
+        if (showComparison)
+        {
+            showComparison = false;
+            Refresh();
+        }
+        else if (lobby.HasCode || lobby.Searching || lobby.RunSearchActive)
             Close();
         else if (showSearchConsent)
         {
@@ -198,7 +230,9 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void ThirdAction()
     {
-        if (showSearchConsent)
+        if (showComparison)
+            GUIUtility.systemCopyBuffer = string.Join("\n", lobby.InviteDifferences());
+        else if (showSearchConsent)
         {
             showSearchConsent = false;
             if (lobby.RivalPoolEnabled && lobby.FriendSearchEnabled)
@@ -218,13 +252,22 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void DiscoverAction()
     {
-        if (showSearchConsent)
+        if (lobby.CanCompareInvite)
+            showComparison = true;
+        else if (showSearchConsent)
         {
             showSearchConsent = false;
             lobby.BeginLocalSearch();
         }
         else
             showSearchConsent = true;
+        Refresh();
+    }
+
+    private void RunSearchAction()
+    {
+        showSearchConsent = false;
+        lobby.BeginRunSearch();
         Refresh();
     }
 
@@ -457,6 +500,7 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         joinHelp = null;
         page = null;
         showSearchConsent = false;
+        showComparison = false;
     }
 
     private void RemoveLobbyEntry()

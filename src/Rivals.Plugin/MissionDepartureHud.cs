@@ -14,7 +14,7 @@ internal sealed class MissionDepartureHud : MonoBehaviour
     private float openedAt;
     private float lifetime;
 
-    public static MissionDepartureHud? Show(Scene map, string heading, IReadOnlyList<string> lines, float seconds)
+    public static MissionDepartureHud? Show(Scene map, string heading, IReadOnlyList<string> lines, float seconds, float width = 160f)
     {
         if (SceneManager.GetActiveScene() != map || !HUDCanvas.instance)
             return null;
@@ -35,7 +35,7 @@ internal sealed class MissionDepartureHud : MonoBehaviour
             rect.SetParent(HUDCanvas.instance.transform, false);
             rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
             rect.anchoredPosition = new Vector2(-18f, -75f);
-            rect.sizeDelta = new Vector2(160f, 24f + 12f * lines.Count);
+            rect.sizeDelta = new Vector2(width, 24f + 12f * lines.Count);
 
             var backing = root.GetComponent<Image>();
             backing.color = new Color(0.055f, 0.042f, 0.027f, 0.95f);

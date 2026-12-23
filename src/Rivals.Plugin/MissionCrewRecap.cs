@@ -1,24 +1,42 @@
 namespace Rivals.Plugin;
 
-internal static class MissionCrewRecap
+internal readonly struct MissionCrewTotals(int extracted, int bonus, int rescued)
 {
-    public static string[] Capture(IReadOnlyDictionary<Guid, Guid> crewByMember, Guid local)
+    public int Extracted { get; } = extracted;
+    public int Bonus { get; } = bonus;
+    public int Rescued { get; } = rescued;
+}
+
+internal sealed class MissionCrewRecap
+{
+    private readonly Guid own;
+    private readonly (Guid Crew, int Players)[] roster;
+    private readonly Dictionary<Guid, (MissionCrewTotals Totals, bool Lost)> outcomes = new();
+
+    public MissionCrewRecap(IReadOnlyDictionary<Guid, Guid> crewByMember, Guid local)
     {
-        var own = crewByMember[local];
-        var rivals = crewByMember.Values.Where(crew => crew != own).GroupBy(crew => crew)
-            .OrderBy(crew => crew.Key).ToArray();
-        var lines = new List<string>
+        own = crewByMember[local];
+        roster = crewByMember.Values.GroupBy(crew => crew).OrderByDescending(crew => crew.Key == own)
+            .ThenBy(crew => crew.Key).Select(crew => (crew.Key, crew.Count())).ToArray();
+    }
+
+    public void RecordDeparture(Guid crew, MissionCrewTotals totals, bool lost) => outcomes.TryAdd(crew, (totals, lost));
+
+    public string[] Lines(Func<Guid, MissionCrewTotals> current)
+    {
+        var lines = new List<string> { $"{roster.Length} crews" };
+        for (var i = 0; i < roster.Length; i++)
         {
-            $"{1 + rivals.Length} crews",
-            $"Your crew  /  {Players(crewByMember.Values.Count(crew => crew == own))}"
-        };
-        for (var i = 0; i < rivals.Length; i++)
-        {
-            var label = rivals.Length == 1 ? "Rival crew" : $"Rival crew {i + 1}";
-            lines.Add($"{label}  /  {Players(rivals[i].Count())}");
+            var (crew, count) = roster[i];
+            var label = crew == own ? "Your crew" : roster.Length == 2 ? "Rival crew" : $"Rival crew {i}";
+            var players = count == 1 ? "1 player" : $"{count} players";
+            var finished = outcomes.TryGetValue(crew, out var departure);
+            var outcome = !finished ? "Still in mission" : departure.Lost ? "Crew lost" : "Extracted";
+            var totals = finished ? departure.Totals : current(crew);
+            lines.Add($"{label}  /  {players}  /  {outcome}");
+            lines.Add(FormattableString.Invariant(
+                $"${totals.Extracted:N0} extracted · ${totals.Bonus:N0} bonus · {totals.Rescued} rescued"));
         }
         return lines.ToArray();
     }
-
-    private static string Players(int count) => count == 1 ? "1 player" : $"{count} players";
 }

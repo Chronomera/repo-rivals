@@ -194,6 +194,12 @@ internal static class RivalPoolChecks
             population.Body.Instructions.Any(i => i.Operand is MethodReference { DeclaringType.Name: "RivalsModLoadout", Name: "Read" }) &&
             startSearch.Any(i => i.Operand is MethodReference { Name: "ReadModCompatibility" }),
             "Search and population must share the fingerprint of the active loader inventory.");
+        bool Calls(string method, string target) => launch.Methods.Single(candidate => candidate.Name == method)
+            .Body.Instructions.Any(instruction => instruction.Operand is MethodReference reference && reference.Name == target);
+        Need(Calls("Poll", "PollRunSearch") && Calls("PollRunSearch", "get_SelectedRunSlot") &&
+            Calls("PollRunSearch", "InModeSwitchStaging") && Calls("PollRunSearch", "BeginAutomaticSearch") &&
+            Calls("ApplyPoolReply", "ReportStagingAvailability") && Calls("ReportStagingAvailability", "InTruckStaging"),
+            "Run consent must reuse the normal staged search and show compatible availability at the truck.");
         var origin = mod.CustomAttributes.Single(attribute => attribute.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
             attribute.ConstructorArguments[0].Value is "RivalsPublicPoolOrigin");
         Need(origin.ConstructorArguments[1].Value is string value &&

@@ -5,18 +5,24 @@ using Rivals.Rules;
 
 namespace Rivals.Plugin;
 
+internal sealed class RivalsLoadoutSnapshot(string fingerprint, LoadedMod[] plugins)
+{
+    public string Fingerprint { get; } = fingerprint;
+    public LoadedMod[] Plugins { get; } = plugins;
+}
+
 internal sealed class RivalsModLoadout(ManualLogSource log)
 {
-    private Task<string?>? reading;
+    private Task<RivalsLoadoutSnapshot?>? reading;
 
-    internal Task<string?> Read(bool refresh = false)
+    internal Task<RivalsLoadoutSnapshot?> Read(bool refresh = false)
     {
         if (reading is null || refresh && reading.IsCompleted)
             reading = BeginRead();
         return reading;
     }
 
-    private Task<string?> BeginRead()
+    private Task<RivalsLoadoutSnapshot?> BeginRead()
     {
         try
         {
@@ -31,11 +37,11 @@ internal sealed class RivalsModLoadout(ManualLogSource log)
         catch (Exception error)
         {
             Warn(error);
-            return Task.FromResult<string?>(null);
+            return Task.FromResult<RivalsLoadoutSnapshot?>(null);
         }
     }
 
-    private string? Fingerprint((string Id, string Version, string Path)[] mods, string patchers, string plugins, string rules)
+    private RivalsLoadoutSnapshot? Fingerprint((string Id, string Version, string Path)[] mods, string patchers, string plugins, string rules)
     {
         try
         {
@@ -50,10 +56,10 @@ internal sealed class RivalsModLoadout(ManualLogSource log)
                 return value;
             }
 
-            var loaded = mods.Select(mod => new LoadedMod(mod.Id, mod.Version, Digest(mod.Path))).ToList();
+            var loaded = mods.Select(mod => new LoadedMod(mod.Id, mod.Version, Digest(mod.Path))).ToArray();
             var content = Directory.Exists(patchers) ? InventoryFiles(patchers, "*.dll").Select(Digest).ToList() : [];
             content.AddRange(InventoryFiles(plugins, "*").Where(IsModPayload).Select(Digest));
-            return ModInventory.Fingerprint(loaded, Digest(rules), content);
+            return new RivalsLoadoutSnapshot(ModInventory.Fingerprint(loaded, Digest(rules), content), loaded);
         }
         catch (Exception error)
         {

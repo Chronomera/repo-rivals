@@ -11,7 +11,7 @@ namespace Rivals.Plugin;
 
 // The disposable caller supplies a prepared, consented trial. Native Photon callbacks
 // drive only its current route; the callback target is never registered on ordinary runs.
-internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallbacks, IMatchmakingCallbacks,
+internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallbacks, IMatchmakingCallbacks,
     IInRoomCallbacks, IOnEventCallback, IDisposable
 {
     private const byte ControlCode = 171;
@@ -52,7 +52,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
     private CrewSettlement? returningSettlement;
     private CrewLoadoutChanges? returningLoadout;
     private StockOriginContinuation? continuation;
-    private (Scene Scene, string[] Lines)? missionRecap;
+    private (Scene Scene, MissionCrewRecap Crews)? missionRecap;
     private MissionDepartureHud? departureNotice;
     private readonly StockMissionSpec originMission;
     private DateTimeOffset nextTick;
@@ -119,6 +119,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
     public bool SharedReady => flow.SharedReady;
     public bool ReturnVerified => flow.ReturnVerified;
     public bool ReturnedToStock => continuation?.Completed == true;
+    internal bool OwnCrewLost => returningSettlement is { CrewLost: true };
     public string? Failure => flow.Failure ?? missionFailure;
     public bool AtMasterService => !PhotonNetwork.OfflineMode && PhotonNetwork.CurrentRoom is null &&
         PhotonNetwork.NetworkClientState == ClientState.ConnectedToMasterServer;
@@ -148,6 +149,16 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         if (now < nextTick)
             return;
         nextTick = now.AddMilliseconds(100);
+        try
+        {
+            if (PollEncounterReconnect(now))
+                return;
+        }
+        catch (Exception reconnectException)
+        {
+            AbortEncounterReconnect($"reconnect_{reconnectException.GetType().Name}");
+            return;
+        }
         if (Failure is null)
         {
             flow.Tick(now);
@@ -248,6 +259,8 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
 
         if (missionQuorum.Released && publishedTruck && mission.StartPlay())
         {
+            if (reconnectSeats is null && PhotonRoomContract.ReadPresent(room, expected, Region, encounterIds) is { } playingActors)
+                ReserveReconnectSeats(room, playingActors);
             life?.Tick(now);
             AdvanceCrewLoss(view);
             foreach (var truck in new[] { truckDeparture, secondTruckDeparture }.OfType<PhotonTruckDeparture>().OrderBy(truck => truck.Crew))
@@ -358,7 +371,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         var boundMission = mission;
         world = new StockWorldContinuity(expected, room, map, layout, fence.LocalMember, roster, avatars,
             () => boundMission.Layout(avatars) is { } current ? CombinedLayout(current, crewExtraction.LayoutDigest + gearLayout) : null, log);
-        missionRecap = (scene, MissionCrewRecap.Capture(crewByMember, fence.LocalMember));
+        missionRecap = (scene, new MissionCrewRecap(crewByMember, fence.LocalMember));
         log.LogInfo("The shared mission bound both truck entrances and crew extraction quotas.");
         return true;
     }
@@ -595,6 +608,8 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         extraction?.IsAlive(member) == true;
     public void TickStockTruck(float seconds)
     {
+        if (ReconnectPending)
+            return;
         if (Failure is { } error)
         {
             truckDeparture?.Stop(error);
@@ -656,6 +671,16 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
 
     public bool OrderOwnCrewReturn(Guid room, CrewSettlement settlement) =>
         RememberOwnSettlement(settlement) && flow.OrderOwnCrewReturn(room);
+
+    internal void RecordMissionDeparture(CrewSettlement settlement) =>
+        missionRecap?.Crews.RecordDeparture(settlement.Crew, ReadMissionTotals(settlement.Crew), settlement.CrewLost);
+
+    private MissionCrewTotals ReadMissionTotals(Guid crew)
+    {
+        var (extracted, bonus) = extraction?.MissionEarnings(crew) ?? default;
+        return new MissionCrewTotals(extracted, bonus, life?.RevivalRevision(crew) ?? 0);
+    }
+
     public void WorldCheckpointTimedOut() => missionFailure ??= "survivor_world_checkpoint_timeout";
 
     public void RebindRemainingCrew(DepartureAuthority prior, EncounterRoster roster, DepartureHandoff plan, PrivateRoomView view,
@@ -708,6 +733,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         var map = plan.Checkpoint.MapInstance;
         world = new StockWorldContinuity(expected, room, map, layout, fence.LocalMember, remaining, avatars,
             () => inProgress.Layout(avatars) is { } current ? CombinedLayout(current, crewLayout) : null, log);
+        ReserveReconnectSeats(room, actors);
         ShowDepartureNotice(ownCrew: false);
         log.LogInfo("The remaining crew can complete its own departure from the same mission.");
     }
@@ -756,7 +782,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
         {
             ClearDepartureNotice();
             departureNotice = ownCrew
-                ? MissionDepartureHud.Show(recap.Scene, "LAST MAP", recap.Lines, 9f)
+                ? MissionDepartureHud.Show(recap.Scene, "LAST MAP", recap.Crews.Lines(ReadMissionTotals), 12f, width: 274f)
                 : MissionDepartureHud.Show(recap.Scene, "RIVAL CREW LEFT", Array.Empty<string>(), 5f);
         }
         catch (Exception error)
@@ -837,6 +863,14 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
             player.IsInactive || string.IsNullOrEmpty(player.UserId) || !Approved(expected).TryGetValue(player.UserId, out var sender))
             return;
 
+        if (control.Kind is PrivateControlKind.ReconnectCheck or PrivateControlKind.ReconnectSeen or PrivateControlKind.ReconnectRelease)
+        {
+            ReceiveReconnectCheck(sender, player.ActorNumber, control, room);
+            return;
+        }
+        if (ReconnectPending)
+            return;
+
         if (control.Kind is PrivateControlKind.MissionLoaded or PrivateControlKind.MissionTruckReady or PrivateControlKind.MissionRefused or
             PrivateControlKind.MissionReleased or PrivateControlKind.MissionRollback or PrivateControlKind.MissionRollbackReady or PrivateControlKind.MissionRollbackStart)
         {
@@ -876,17 +910,36 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
 
     public void OnLeftRoom()
     {
+        if (localReconnect)
+            return;
         ClearStockTruck();
         flow.LeftRoom();
     }
     public void OnConnectedToMaster() => flow.MasterServiceReady();
-    public void OnJoinedRoom() => flow.JoinedRoom(DateTimeOffset.UtcNow);
-    public void OnJoinRoomFailed(short returnCode, string message) =>
-        flow.RoomRequestFailed(RoomMove.Join, returnCode == ErrorCode.GameDoesNotExist, DateTimeOffset.UtcNow);
+    public void OnJoinedRoom()
+    {
+        if (localReconnect)
+            BindRejoinedRoom();
+        else
+            flow.JoinedRoom(DateTimeOffset.UtcNow);
+    }
+    public void OnJoinRoomFailed(short returnCode, string message)
+    {
+        if (localReconnect)
+            reconnectError = "reserved_room_rejoin_refused";
+        else
+            flow.RoomRequestFailed(RoomMove.Join, returnCode == ErrorCode.GameDoesNotExist, DateTimeOffset.UtcNow);
+    }
     public void OnCreateRoomFailed(short returnCode, string message) =>
         flow.RoomRequestFailed(RoomMove.Create, missingNamedRoom: false, DateTimeOffset.UtcNow);
     public void OnDisconnected(DisconnectCause cause)
     {
+        if (localReconnect)
+        {
+            if (!CandidateDisconnect(cause))
+                reconnectError = "rejoin_connection_refused";
+            return;
+        }
         ClearDepartureNotice();
         ClearStockTruck();
         flow.Disconnected();
@@ -900,6 +953,8 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
 
     public void OnMasterClientSwitched(Player newMasterClient)
     {
+        if (RetainAuthorityForReconnect(newMasterClient))
+            return;
         if (CurrentExpected == transfer.EncounterRoom && Observe(transfer.EncounterRoom) is not null)
         {
             if (fence.ObserveExpectedMaster(newMasterClient))
@@ -916,8 +971,19 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
     public void OnFriendListUpdate(List<FriendInfo> friendList) { }
     public void OnCreatedRoom() { } // OnJoinedRoom validates the room and binds the route.
     public void OnJoinRandomFailed(short returnCode, string message) { }
-    public void OnPlayerEnteredRoom(Player newPlayer) { } // Tick rechecks the SDK roster.
-    public void OnPlayerLeftRoom(Player otherPlayer) { }
+    public void OnPlayerEnteredRoom(Player newPlayer)
+    {
+        if (newPlayer.HasRejoined && PhotonNetwork.CurrentRoom is { } room && RecognizesReconnectSeat(room, newPlayer))
+            BeginReconnectHold(DateTimeOffset.UtcNow);
+    }
+    public void OnPlayerLeftRoom(Player otherPlayer)
+    {
+        if (otherPlayer.IsInactive && PhotonNetwork.CurrentRoom is { } room && RecognizesReconnectSeat(room, otherPlayer))
+        {
+            ResetReconnectProof();
+            BeginReconnectHold(DateTimeOffset.UtcNow);
+        }
+    }
     public void OnPlayerPropertiesUpdate(Player targetPlayer, Hashtable changedProps) { }
 
     private IReadOnlyDictionary<string, Guid> Approved(PrivateRoom room) => room == transfer.EncounterRoom ? encounterIds : originIds;
@@ -928,6 +994,7 @@ internal sealed class PhotonTransferFixture : IPrivateRoomPort, IConnectionCallb
 
     private void ClearStockTruck()
     {
+        DisposeEncounterReconnect();
         ResetSurrender();
         world = null;
         life?.Dispose();
