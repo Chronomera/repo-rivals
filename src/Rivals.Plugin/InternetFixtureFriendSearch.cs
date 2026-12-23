@@ -26,6 +26,7 @@ internal sealed partial class InternetFixtureLaunch
         public InternetLobbyCode? HostKey { get; set; }
         public bool HelloSent { get; set; }
         public bool Bootstrapped { get; set; }
+        public bool AnnouncedReady { get; set; }
         public RivalPoolSearch? Pool { get; } = pool;
     }
 
@@ -33,12 +34,6 @@ internal sealed partial class InternetFixtureLaunch
     private bool FindingFriends => friendSearch is not null;
     internal bool Searching => LocalSearching || FindingFriends;
     internal bool CanStopSearch => Searching && invitation is null && !armed;
-
-    internal void BeginFriendSearch()
-    {
-        if (FriendSearchEnabled)
-            BeginAutomaticSearch(null);
-    }
 
     private bool BeginAutomaticSearch(Uri? endpoint, bool refreshLoadout = true)
     {
@@ -56,9 +51,8 @@ internal sealed partial class InternetFixtureLaunch
 
         if (!ReadModCompatibility(refreshLoadout))
             return false;
-        using var bytes = new MemoryStream(Encoding.UTF8.GetBytes(compatibility + "\n" + mission.Asset));
         var now = DateTimeOffset.UtcNow;
-        var ticket = new FriendDiscoveryTicket(Guid.NewGuid(), endpoint is null ? RunSaveStamp.Digest(bytes) : compatibility,
+        var ticket = new FriendDiscoveryTicket(Guid.NewGuid(), endpoint is null ? FriendMatchKey(compatibility, mission.Asset) : compatibility,
             snapshot.Region, now.ToUnixTimeMilliseconds());
         if (!ticket.IsFresh(now.ToUnixTimeMilliseconds()))
         {
@@ -70,7 +64,8 @@ internal sealed partial class InternetFixtureLaunch
         originRoom = room;
         stopped = moved = armed = false;
         var pool = endpoint is null ? null : new RivalPoolSearch(endpoint,
-            new RivalPoolOffer(ticket.Id, Guid.NewGuid(), snapshot.Owner, ticket.BuildAndMap, ticket.Region));
+            new RivalPoolOffer(ticket.Id, Guid.NewGuid(), snapshot.Owner, ticket.BuildAndMap, ticket.Region,
+                Loadout: inviteLoadout?.ComparisonLoadout));
         friendSearch = new FriendSearch(room, snapshot, steamLobby, ticket, pool);
         message = endpoint is null ? "Searching Steam friends for your next mission." : "Searching the Rivals pool for your next mission.";
         return true;
@@ -160,13 +155,12 @@ internal sealed partial class InternetFixtureLaunch
 
     private void ReserveFriend(FriendSearch search, long now)
     {
-        var friends = SteamFriends.GetFriends()
-            .Where(friend => friend.Id != SteamClient.SteamId && IsPlayingFriend(friend))
-            .Select(friend => ((ulong)friend.Id, FriendDiscoveryTicket.Decode(friend.GetRichPresence(FriendDiscovery.PresenceKey), now)))
-            .Where(pair => pair.Item2.HasValue).Select(pair => (Steam: pair.Item1, Ticket: pair.Item2!.Value)).ToArray();
+        var friends = ReadFriendTickets(now).ToArray();
         if (!search.Ticket.Queued)
         {
-            message = friends.Any(pair => search.Ticket.Compatible(pair.Ticket))
+            var ready = friends.Any(pair => search.Ticket.Compatible(pair.Ticket));
+            ReportStagingAvailability(search, ready);
+            message = ready
                 ? "A compatible Steam friend is searching. Launch when ready." : "Searching Steam friends for your next mission.";
             return;
         }
@@ -183,6 +177,20 @@ internal sealed partial class InternetFixtureLaunch
 
         // The later launch waits until the earlier launch is listening before it dials.
         OpenSearchRelay(search, peer.Steam, peer.Ticket.Id, search.Ticket.Hosts(peer.Ticket));
+    }
+
+    private static string FriendMatchKey(string fingerprint, string mission)
+    {
+        using var bytes = new MemoryStream(Encoding.UTF8.GetBytes(fingerprint + "\n" + mission));
+        return RunSaveStamp.Digest(bytes);
+    }
+
+    private static IEnumerable<(ulong Steam, FriendDiscoveryTicket Ticket)> ReadFriendTickets(long now)
+    {
+        foreach (var friend in SteamFriends.GetFriends())
+            if (friend.Id != SteamClient.SteamId && IsPlayingFriend(friend) &&
+                FriendDiscoveryTicket.Decode(friend.GetRichPresence(FriendDiscovery.PresenceKey), now) is { } ticket)
+                yield return ((ulong)friend.Id, ticket);
     }
 
     private void OpenSearchRelay(FriendSearch search, ulong peer, Guid peerOffer, bool hosting)

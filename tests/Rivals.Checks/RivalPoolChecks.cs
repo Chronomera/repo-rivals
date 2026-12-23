@@ -254,9 +254,10 @@ internal static class RivalPoolChecks
             Calls("PollRunSearch", "InModeSwitchStaging") && Calls("PollRunSearch", "BeginAutomaticSearch") &&
             Calls("ApplyPoolReply", "ReportStagingAvailability") && Calls("ReportStagingAvailability", "InTruckStaging"),
             "Run consent must reuse the normal staged search and show compatible availability at the truck.");
-        var publicAction = mod.MainModule.GetType("Rivals.Plugin.RivalsLobbyMenu").Methods.Single(method => method.Name == "FirstAction");
-        Need(publicAction.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "BeginRivalPoolSearch" }) &&
-            Calls("BeginRivalPoolSearch", "BeginAutomaticSearch") && Calls("BeginRivalPoolSearch", "get_SelectedRunSlot") &&
+        var publicAction = mod.MainModule.GetType("Rivals.Plugin.RivalsLobbyMenu").Methods.Single(method => method.Name == "QueueAction");
+        Need(publicAction.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "JoinQueue" }) &&
+            Calls("JoinQueue", "BeginRivalPoolSearch") && Calls("BeginRivalPoolSearch", "BeginRunSearch") &&
+            Calls("BeginRunSearch", "BeginAutomaticSearch") && Calls("BeginRunSearch", "get_SelectedRunSlot") &&
             Calls("StopSearch", "EndRunSearch") && Calls("ObserveMissionLaunch", "EndRunSearch"),
             "The public queue button must opt into the run search and preserve both explicit and crew-loss cancellation.");
         var origin = mod.CustomAttributes.Single(attribute => attribute.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&

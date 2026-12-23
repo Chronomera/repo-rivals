@@ -25,13 +25,19 @@ public static class Program
         var timer = new Timer(_ => pool.Expire(DateTimeOffset.UtcNow), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3));
         app.Lifetime.ApplicationStopped.Register(timer.Dispose);
         Func<HttpContext, Task<IResult>> queue = request => Reply(request, body =>
-            RivalPoolOffer.Decode(body) is { } offer ? pool.Observe(offer, DateTimeOffset.UtcNow).Encode() : null);
+            RivalPoolOffer.Decode(body) is { } offer
+                ? pool.Observe(offer with { Loadout = ReadLoadout(request) }, DateTimeOffset.UtcNow).Encode() : null);
         Func<HttpContext, Task<IResult>> population = request => Reply(request, body =>
-            RivalPoolPopulationRequest.Decode(body) is { } probe ? pool.Population(probe, DateTimeOffset.UtcNow).Encode() : null);
+            RivalPoolPopulationRequest.Decode(body) is { } probe
+                ? pool.Population(probe with { Loadout = ReadLoadout(request) }, DateTimeOffset.UtcNow).Encode() : null);
         app.MapPost(RivalPoolHttp.Route, queue);
         app.MapPost(RivalPoolHttp.PopulationRoute, population);
         return app;
     }
+
+    private static string? ReadLoadout(HttpContext request) =>
+        request.Request.Headers.TryGetValue(RivalPoolLoadouts.Header, out var value) && value.Count == 1 &&
+        RivalPoolLoadouts.Read(value[0]) is not null ? value[0] : null;
 
     private static async Task<IResult> Reply(HttpContext request, Func<string, string?> respond)
     {

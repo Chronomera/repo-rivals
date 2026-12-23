@@ -14,7 +14,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 {
     public const string Id = "repo.rivals";
     public const string Name = "R.E.P.O Rivals";
-    public const string Version = "0.1.47";
+    public const string Version = "1.0.0";
     internal const string SupportedGame = "FD720445EA0F5912062E71C9CABC90CDB17D95576112E48A4758BAA29B5E878A";
     private const string SupportedUnity = "6000.3.28f1";
 
@@ -26,6 +26,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
     private RivalsHotkeys? hotkeys;
     private RivalsDebugModeMenu? debugModeMenu;
     private MissionDepartureHud? modeNotice;
+    private MissionDepartureHud? matchStatus;
     private SyntheticRivalTest? syntheticTest;
     private TestModeSelection? testMode;
     private Func<SyntheticRivalTest?>? openSolo;
@@ -72,11 +73,10 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         var localDiscovery = Config.Bind("Matchmaking", "EnableLocalDiscoveryTest", false,
             "Show the same-Windows-account automatic discovery trial in Rivals multiplayer. Each one-player private lobby must opt in before launch.");
         var friendDiscovery = Config.Bind("Matchmaking", "EnableFriendDiscovery", true,
-            "Offer Find rivals over Steam for private one-player crews. Searching requires explicit in-game consent each mission.");
+            "Enable Friends only matchmaking through Steam for private one-player crews.");
         var rivalPool = Config.Bind("Matchmaking", "RivalsPoolUrl", "",
             "Leave blank for this build's public pool. Set off to hide Public rivals, or use a test coordinator URL. Restart after editing.");
-        var sharePresence = Config.Bind("Matchmaking", "ShareOnlinePresence", true,
-            "Count this Rivals session as online in the configured pool. Shares a temporary session ID and mod fingerprint. Turn off to keep viewing counts without contributing.");
+        var matchmakingPreferences = new RivalsMatchmakingPreferences(Config);
         var excludeClientSide = Config.Bind("Compatibility", "ExcludeClientSideMods", true,
             "Ignore packages tagged Client-side without Server-side in this build's Thunderstore catalog, plus REPOConfig and MenuLib. Restart after editing.");
         var clientOnlyPlugins = Config.Bind("Compatibility", "AdditionalClientOnlyPluginIds", "",
@@ -125,10 +125,10 @@ public sealed class RivalsPlugin : BaseUnityPlugin
                         TimeSpan.FromSeconds(preGameSeconds.Value), TimeSpan.FromSeconds(queueSeconds.Value), DateTimeOffset.UtcNow, Logger);
                 var loadout = new RivalsModLoadout(Logger, new RivalsLoadoutInventory(excludeClientSide.Value, clientOnlyPlugins.Value, Id));
                 if (RivalPoolHttp.ResolveEndpoint(rivalPool.Value, PublicPoolOrigin()) is { } endpoint)
-                    population = new RivalPoolPopulation(endpoint, loadout, () => sharePresence.Value);
+                    population = new RivalPoolPopulation(endpoint, loadout, () => matchmakingPreferences.SharePresence);
                 openInternet = () => InternetFixtureLaunch.Open(TimeSpan.FromSeconds(preGameSeconds.Value), TimeSpan.FromSeconds(queueSeconds.Value),
                     () => chance.Value, () => transferFixture is null && fixtureLaunch?.BlocksModeSwitch != true, SelectInternetLobby, Logger,
-                    localDiscovery.Value, friendDiscovery.Value, loadout, population);
+                    localDiscovery.Value, friendDiscovery.Value, loadout, population, matchmakingPreferences);
                 saveMode = mode =>
                 {
                     var autoSave = Config.SaveOnConfigSet;
@@ -356,7 +356,8 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         }
 
         var now = DateTimeOffset.UtcNow;
-        population?.Poll(now, internetLobby?.PopulationView);
+        var playingMission = internetLobby is not null && StockMissionBootstrap.InGeneratedStockMission();
+        population?.Poll(now, internetLobby?.PopulationView(playingMission));
         syntheticTest?.Update();
         fixtureLaunch?.Poll(this, now);
         internetLobby?.Poll(this, now);
@@ -366,7 +367,10 @@ public sealed class RivalsPlugin : BaseUnityPlugin
             if (transferFixture?.ReturnedToStock == true)
             {
                 if (transferFixture.OwnCrewLost)
+                {
                     internetLobby?.EndRunSearch();
+                    internetLobby?.CancelPrivateRun();
+                }
                 transferFixture.Dispose();
                 transferFixture = null;
             }
@@ -379,6 +383,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
             internetLobby?.OriginRestored();
         }
         ApplyPendingMode();
+        UpdateMatchStatus(now, playingMission);
         if (debugModeMenu is not null && testMode is { } modes)
         {
             var status = Time.unscaledTime < showModeStatusUntil ? modeStatus : modes.Pending.HasValue
@@ -390,6 +395,26 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 
         nextFlush = Time.unscaledTime + 0.5f;
         observer.Flush();
+    }
+
+    private void UpdateMatchStatus(DateTimeOffset now, bool playing)
+    {
+        if (!playing || internetLobby is not { } lobby)
+        {
+            if (matchStatus)
+                matchStatus!.Dismiss();
+            matchStatus = null;
+            return;
+        }
+        if (!matchStatus)
+            matchStatus = MissionDepartureHud.Show(SceneManager.GetActiveScene(), "REPO RIVALS", ["", ""],
+                float.PositiveInfinity, width: 170f, top: 17f);
+        if (matchStatus)
+        {
+            var eligible = lobby.EligibleGroups(now);
+            matchStatus!.SetLine(0, $"Eligible groups  {eligible?.ToString(CultureInfo.InvariantCulture) ?? "—"}");
+            matchStatus.SetLine(1, transferFixture?.RivalsOnMap == true ? "Rivals on map  Yes" : "Rivals on map  No");
+        }
     }
 
     internal PhotonTransferFixture? TryStartPrivateFixture(PrivateTransfer transfer, Guid local, Guid originRoom,
@@ -429,6 +454,9 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         if (modeNotice)
             modeNotice!.Dismiss();
         modeNotice = null;
+        if (matchStatus)
+            matchStatus!.Dismiss();
+        matchStatus = null;
         syntheticTest?.CloseEditor();
         internetLobby?.ClosePanel();
     }

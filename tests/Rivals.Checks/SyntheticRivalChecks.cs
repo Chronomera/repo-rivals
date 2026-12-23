@@ -281,7 +281,9 @@ internal static class SyntheticRivalChecks
         Need(menu.Methods.Any(method => method.Name == "PageOpenOnTop") && menu.Methods.Any(method => method.Name == "PagePopUpTextInput") &&
             Uses(stockSelect, "get_onClick") && Uses(stockSelect, "Invoke") &&
             Uses(Mod("InternetFixtureLaunch", "AddLobbyEntry"), "AttachLobbyEntry") &&
-            Uses(Mod("RivalsLobbyMenu", "AttachLobbyEntry"), "LobbyInvite") && Uses(Mod("RivalsLobbyMenu", "AttachLobbyEntry"), "get_IsVisible") &&
+            Uses(Mod("RivalsLobbyMenu", "AttachLobbyEntry"), "LobbyInvite") && Uses(Mod("RivalsLobbyMenu", "AttachLobbyEntry"), "get_IsOffline") &&
+            Uses(Mod("RivalsLobbyMenu", "AttachLobbyEntry"), "CloneOption") &&
+            Uses(Mod("RivalsLobbyMenu", "CloneOption"), "CloneButton") &&
             Uses(Mod("RivalsLobbyMenu", "OpenDialog"), "PageOpenOnTop") && Uses(Mod("RivalsLobbyMenu", "OpenJoin"), "OpenDialog") &&
             Uses(Mod("InternetFixtureLaunch", "WireJoinNavigation"), "WireJoinNavigation") &&
             Uses(Mod("RivalsLobbyMenu", "WireJoinNavigation"), "set_navigation") &&
@@ -289,6 +291,12 @@ internal static class SyntheticRivalChecks
             Uses(Mod("RivalsLobbyMenu", "PasteCode"), "get_systemCopyBuffer") && Uses(Mod("InternetFixtureLaunch", "CopyCode"), "set_systemCopyBuffer") &&
             !Uses(Mod("RivalsLobbyMenu", "Open"), "HostCode") && !Uses(Mod("RivalsLobbyMenu", "Open"), "TryJoinCode"),
             "Rivals must use native lobby entry, focus, copy and join controls without starting a pairing on open.");
+        Need(game.MainModule.GetType("MenuPageLobby").Fields.Any(field => field.Name == "playerListTransform") &&
+            Uses(Mod("RivalsLobbyMenu", "Refresh"), "AttachLobby") && Uses(Mod("RivalsLobbyMenu", "SplitAction"), "Revert") &&
+            !Uses(Mod("RivalGroupsMenu", "AttachLobby"), "OpenDialog") &&
+            Uses(Mod("RivalGroupsMenu", "AttachLobby"), "SetActive") && Uses(Mod("RivalGroupsMenu", "DetachLobby"), "SetActive") &&
+            Uses(Mod("SplitRivalLobby", "Revert"), "set_MaxMembers") && Uses(Mod("SplitRivalLobby", "Revert"), "set_MaxPlayers"),
+            "Split recruitment must replace the stock roster in the existing lobby, then restore the roster and room limits on conversion back.");
     }
 
     public static void JoinDialogLayout(string plugin)
@@ -316,8 +324,8 @@ internal static class SyntheticRivalChecks
         var launch = mod.MainModule.GetType("Rivals.Plugin.InternetFixtureLaunch");
         var cancel = launch.Methods.Single(method => method.Name == "CancelCode");
         var stop = launch.Methods.Single(method => method.Name == "Stop");
-        var cancellation = cancel.Body.Instructions.Single(instruction => instruction.Operand is MethodReference { Name: "Stop" });
-        Need(cancellation.Previous.Previous.OpCode == OpCodes.Ldnull && Uses(stop, "ClearRelay") &&
+        var cancelRun = launch.Methods.Single(method => method.Name == "CancelPrivateRun");
+        Need(Uses(cancel, "CancelPrivateRun") && Uses(cancelRun, "Stop") && Uses(stop, "ClearRelay") &&
             Uses(Method("ThirdAction"), "Refresh"),
             "Intentional cancel must clear the relay and return to the choices without a status message.");
     }

@@ -9,6 +9,9 @@ const uuid = /^[0-9a-f]{32}$/;
 const empty = "0".repeat(32);
 const digest = /^[0-9A-Fa-f]{64}$/;
 const regionName = /^[a-zA-Z0-9-]{1,30}$/;
+const loadoutHeader = "x-rivals-loadout";
+const loadoutToken = /^[FPR][0-9A-F]{64}$/;
+const loadoutLimit = 192 * 66 - 1;
 const encoder = new TextEncoder();
 const waiting = 0, compatible = 1, reserved = 2, ended = 3, rejected = 4;
 
@@ -39,6 +42,28 @@ function canPair(a, b) {
     return a !== b && a.steam !== b.steam && a.mods === b.mods && a.region === b.region && !b.forget && !b.peer;
 }
 
+function parseLoadout(value) {
+    if (!value || value.length > loadoutLimit) return null;
+    const tokens = value.split(",");
+    if (tokens.filter(token => token[0] === "R").length !== 1 ||
+        !tokens.every((token, i) => loadoutToken.test(token) && (!i || tokens[i - 1] < token))) return null;
+    return tokens;
+}
+
+function extraMods(viewer, candidates) {
+    const own = new Set(viewer);
+    let closest;
+    for (const entry of candidates) {
+        const required = parseLoadout(entry.loadout);
+        if (!required || required.length >= own.size || !required.every(token => own.has(token))) continue;
+        if (!closest || required.length > closest.length ||
+            (required.length === closest.length && required.join(",") < closest.join(","))) closest = required;
+    }
+    if (!closest) return "";
+    const existing = new Set(closest);
+    return viewer.filter(token => !existing.has(token)).join(",");
+}
+
 function parsePopulation(body) {
     const fields = body.split("|");
     if (fields.length !== 6) return null;
@@ -60,14 +85,23 @@ async function population(db, query, now) {
     const { playing } = await db.prepare(`SELECT COUNT(*) AS playing FROM rivals_presence
         WHERE mods = ? AND expires > ? AND session <> ?`).bind(query.mods, now, query.session).first();
     let eligible = -1;
+    let extras = "";
     if (query.region) {
         const stored = await db.prepare("SELECT body FROM rivals_queue WHERE bucket = ? AND expires > ?")
             .bind(query.mods[0], now).first();
-        eligible = stored ? JSON.parse(stored.body).entries.filter(entry => entry.id !== query.ownOffer &&
-            entry.mods === query.mods && entry.region === query.region && !entry.forget && !entry.peer &&
-            entry.until > now && entry.seen + heartbeat > now).length : 0;
+        const available = entry => entry.id !== query.ownOffer && entry.region === query.region &&
+            !entry.forget && !entry.peer && (!entry.until || entry.until > now) && entry.seen + heartbeat > now;
+        const bucket = stored ? JSON.parse(stored.body).entries.filter(available) : [];
+        const matching = bucket.filter(entry => entry.mods === query.mods);
+        eligible = matching.filter(entry => !!entry.until).length;
+        if (!matching.length && query.loadout) {
+            const { results } = await db.prepare("SELECT body FROM rivals_queue WHERE bucket <> ? AND expires > ?")
+                .bind(query.mods[0], now).all();
+            const others = results.flatMap(row => JSON.parse(row.body).entries.filter(available));
+            extras = extraMods(query.loadout, bucket.concat(others));
+        }
     }
-    return [protocol, eligible, playing].join("|");
+    return [protocol, eligible, playing, ...(extras ? [extras] : [])].join("|");
 }
 
 export function observe(state, offer, now) {
@@ -95,6 +129,7 @@ export function observe(state, offer, now) {
     const guest = entries.get(entry.peer);
     if (offer.listening && (!guest || entry.order >= guest.order)) return result(reply(rejected));
     entry.seen = now;
+    if (offer.loadout && !entry.loadout) entry.loadout = offer.loadout;
     entry.listening ||= offer.listening;
     if (offer.milliseconds && !entry.until) {
         entry.until = now + offer.milliseconds;
@@ -201,10 +236,13 @@ export default {
             const body = await readBody(request);
             if (path === populationRoute) {
                 const query = body === null ? null : parsePopulation(body);
+                if (query) query.loadout = parseLoadout(request.headers.get(loadoutHeader));
                 return query ? text(await population(env.DB, query, Date.now())) : text("Malformed population request", 400);
             }
             const offer = body === null ? null : parseOffer(body);
             if (!offer) return text("Malformed offer", 400);
+            const comparison = parseLoadout(request.headers.get(loadoutHeader));
+            if (comparison) offer.loadout = comparison.join(",");
             const hash = await crypto.subtle.digest("SHA-256", encoder.encode(offer.lease));
             offer.lease = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
             const response = await update(env.DB, offer);

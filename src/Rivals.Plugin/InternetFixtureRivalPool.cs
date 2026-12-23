@@ -1,5 +1,6 @@
 using Photon.Pun;
 using Rivals.Rules;
+using Steamworks;
 
 namespace Rivals.Plugin;
 
@@ -13,15 +14,41 @@ internal sealed partial class InternetFixtureLaunch
         public Task<RivalPoolReply?>? Pending { get; set; }
         public DateTimeOffset NextRequest { get; set; }
         public Guid PeerOffer { get; set; }
-        public bool AnnouncedReady { get; set; }
+        public bool OfferedLoadout { get; set; }
     }
 
     private Uri? RivalPoolEndpoint => population?.QueueEndpoint;
     internal bool RivalPoolEnabled => population is not null;
     internal string? PopulationStatus => population?.Status;
-    internal (string Region, Guid OwnOffer)? PopulationView => population is null || !menu.ShowsPopulation ? null :
+    internal string[] ExtraQueueMods => HasPrivateCode || QueueFriendsOnly ? [] : population?.ExtraMods ?? [];
+    internal (string Region, Guid OwnOffer, bool Compare)? PopulationView(bool inMission) =>
+        population is null || !menu.ShowsPopulation && (!inMission || QueueFriendsOnly) ? null :
         PhotonNetwork.IsConnected && !PhotonNetwork.OfflineMode && PhotonNetwork.CloudRegion is { Length: > 0 } region
-            ? (region, friendSearch?.Pool?.Offer.Id ?? Guid.Empty) : ("", Guid.Empty);
+            ? (region, friendSearch?.Pool?.Offer.Id ?? Guid.Empty, menu.ShowsPopulation && !QueueFriendsOnly && !HasPrivateCode)
+            : ("", Guid.Empty, false);
+
+    private DateTimeOffset nextFriendCount;
+    private int? friendCount;
+
+    internal int? EligibleGroups(DateTimeOffset now)
+    {
+        if (!QueueFriendsOnly)
+            return population?.Eligible;
+        if (!SteamClient.IsValid || !SteamClient.IsLoggedOn || !PhotonNetwork.IsConnected || PhotonNetwork.OfflineMode ||
+            PhotonNetwork.CloudRegion is not { Length: > 0 } region || StockMissionBootstrap.MatchmakingMissionAsset() is not { } asset)
+            return null;
+        if (now < nextFriendCount)
+            return friendCount;
+        var fingerprint = loadout.Read();
+        if (!fingerprint.IsCompleted)
+            return null;
+        nextFriendCount = now.AddSeconds(2);
+        var stamp = now.ToUnixTimeMilliseconds();
+        if (fingerprint.GetAwaiter().GetResult() is not { } profile)
+            return friendCount = null;
+        var own = new FriendDiscoveryTicket(Guid.Empty, FriendMatchKey(profile.Fingerprint, asset), region, stamp);
+        return friendCount = FriendDiscovery.CountAvailable(own, ReadFriendTickets(stamp), stamp);
+    }
 
     private void PollRivalPool(FriendSearch search, RivalPoolSearch pool, DateTimeOffset now)
     {
@@ -29,7 +56,10 @@ internal sealed partial class InternetFixtureLaunch
         {
             pool.Pending = null;
             if (response.GetAwaiter().GetResult() is { } reply)
+            {
+                pool.OfferedLoadout = true;
                 ApplyPoolReply(search, pool, reply);
+            }
             else if (search.Bootstrap is null)
                 message = "Rivals pool is unreachable. Your private lobby is still open.";
         }
@@ -42,7 +72,8 @@ internal sealed partial class InternetFixtureLaunch
         pool.Pending = RivalPoolHttp.Send(pool.Endpoint, pool.Offer with
         {
             QueueMilliseconds = remaining,
-            Listening = search.Ticket.Listening
+            Listening = search.Ticket.Listening,
+            Loadout = pool.OfferedLoadout ? null : pool.Offer.Loadout
         }, pool.Cancel.Token);
     }
 
@@ -57,7 +88,7 @@ internal sealed partial class InternetFixtureLaunch
         }
         if (reply.Status != RivalPoolStatus.Reserved)
         {
-            ReportStagingAvailability(search, pool, reply.Status == RivalPoolStatus.Compatible);
+            ReportStagingAvailability(search, reply.Status == RivalPoolStatus.Compatible);
             message = reply.Status == RivalPoolStatus.Compatible
                 ? "A compatible Rivals crew is searching. Launch when ready." : "Searching the Rivals pool for your next mission.";
             return;
@@ -82,6 +113,6 @@ internal sealed partial class InternetFixtureLaunch
         pool.Cancel.Cancel();
         pool.Cancel.Dispose();
         // A missed withdrawal expires on the coordinator, including if the game exits.
-        _ = RivalPoolHttp.Send(pool.Endpoint, pool.Offer with { Cancel = true }, CancellationToken.None);
+        _ = RivalPoolHttp.Send(pool.Endpoint, pool.Offer with { Cancel = true, Loadout = null }, CancellationToken.None);
     }
 }

@@ -53,13 +53,20 @@ public static class FriendDiscovery
     {
         if (!own.Queued || !own.IsFresh(now))
             return null;
-        // An offer observed under two identities cannot serve as the pair's binding.
-        var eligible = friends.Where(p => p.Steam != 0 && p.Ticket.IsFresh(now) && own.Compatible(p.Ticket))
-            .GroupBy(p => p.Ticket.Id).Where(group => group.Count() == 1).Select(group => group.Single());
-        return eligible.Where(p => p.Ticket.Queued && (p.Ticket.Target == own.Id || p.Ticket.Target == Guid.Empty))
+        return Eligible(own, friends, now).Where(p => p.Ticket.Target == own.Id || p.Ticket.Target == Guid.Empty)
             .OrderByDescending(p => own.Matches(p.Ticket)).ThenBy(p => p.Ticket.Launch).ThenBy(p => p.Ticket.Id)
             .Select(p => ((ulong, FriendDiscoveryTicket)?)p).FirstOrDefault();
     }
+
+    public static int CountAvailable(FriendDiscoveryTicket own, IEnumerable<(ulong Steam, FriendDiscoveryTicket Ticket)> friends, long now) =>
+        Eligible(own, friends, now).Count(p => p.Ticket.Target == Guid.Empty);
+
+    private static IEnumerable<(ulong Steam, FriendDiscoveryTicket Ticket)> Eligible(FriendDiscoveryTicket own,
+        IEnumerable<(ulong Steam, FriendDiscoveryTicket Ticket)> friends, long now) =>
+        // An offer observed under two identities cannot serve as the pair's binding.
+        friends.Where(p => p.Steam != 0 && p.Ticket.IsFresh(now) && own.Compatible(p.Ticket))
+            .GroupBy(p => p.Ticket.Id).Where(group => group.Count() == 1).Select(group => group.Single())
+            .Where(p => p.Ticket.Queued);
 }
 
 // These frames only travel on the relay. Presence never contains an invite key.

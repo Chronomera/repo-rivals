@@ -18,6 +18,7 @@ const env = {
     DB: { prepare: sql => ({
         bind: (...args) => ({
             first: async () => database.prepare(sql).get(...args),
+            all: async () => ({ results: database.prepare(sql).all(...args) }),
             run: async () => ({ meta: { changes: database.prepare(sql).run(...args).changes } })
         })
     }) }
@@ -107,3 +108,32 @@ assert.deepEqual(await population(), ["1", "0", "1"]);
 clock = populationStart + 35_000;
 assert.deepEqual(await population(), ["1", "0", "0"]);
 console.log("PASS Public worker population: exact loadout, regional queue, self exclusion, reservations, cancellation, heartbeat expiry and read-only views");
+
+clock += 20_000;
+const rules = `R${"A".repeat(64)}`;
+const shared = `P${"B".repeat(64)}`;
+const extra = `P${"C".repeat(64)}`;
+const missing = `P${"D".repeat(64)}`;
+const loadout = (...tokens) => [rules, ...tokens].sort().join(",");
+const queueWithLoadout = (number, fingerprint, inventory, region = "us", milliseconds = 0) =>
+    worker.fetch(new Request("https://coordinator.test/rivals/v1/queue", { method: "POST",
+        body: offer(number, milliseconds).replace(build, fingerprint).replace("|us|", `|${region}|`),
+        headers: { "X-Rivals-Loadout": inventory } }), env);
+const compare = async () => {
+    const response = await worker.fetch(new Request("https://coordinator.test/rivals/v1/population", {
+        method: "POST", body: `1|${build}|${id(0)}|0|us|${id(0)}`,
+        headers: { "X-Rivals-Loadout": loadout(shared, extra) }
+    }), env);
+    assert.equal(response.status, 200);
+    return await response.text();
+};
+await queueWithLoadout(72, "B".repeat(64), loadout(shared, missing));
+await queueWithLoadout(73, "C".repeat(64), loadout(shared), "eu");
+assert.equal(await compare(), "1|0|0");
+await queueWithLoadout(74, "D".repeat(64), loadout(shared));
+assert.equal(await compare(), `1|0|0|${extra}`);
+await queueWithLoadout(75, build, loadout(shared, extra));
+assert.equal(await compare(), "1|0|0", "A compatible crew waiting to launch suppresses the warning.");
+assert.equal((await send(offer(75, 20_000)))[1], "0", "Loadout hints must never change pairing.");
+assert.equal(await compare(), "1|1|0");
+console.log("PASS Public worker loadout comparison: viewer extras only, other regions excluded and a compatible crew suppresses the notice");

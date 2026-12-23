@@ -51,7 +51,7 @@ internal sealed class StockCrewLife : IDisposable
     private readonly HashSet<(Guid TruckCrew, PlayerAvatar Target)> hostilePulses = new();
     private readonly HashSet<Guid> losses = new();
     private readonly TruckHealer original;
-    private TruckHealer? secondary;
+    private readonly HashSet<TruckHealer> rivalHealers = new();
     private DateTimeOffset nextCheck;
     private bool playing;
 
@@ -79,15 +79,19 @@ internal sealed class StockCrewLife : IDisposable
         IReadOnlyDictionary<Guid, PlayerAvatar> avatars, IReadOnlyDictionary<Guid, Guid> crews,
         StockCrewExtraction scoring, Func<Guid, bool> truckClosing, Action<Guid, int> crewRevived)
     {
-        if (active is not null || trucks.Count != 2 || !trucks.TryGetValue(primary, out var source) ||
+        if (active is not null || trucks.Count is < 2 or > 3 || !trucks.TryGetValue(primary, out var source) ||
             NativeHealer() is not { } stock || stock.gameObject.scene != SceneManager.GetActiveScene() ||
             source.Screen?.transform.parent is not { } truckRoot || !stock.transform.IsChildOf(truckRoot))
             return null;
 
-        var target = trucks.Single(pair => pair.Key != primary);
-        var rivalHealers = target.Value.InteriorCollider.transform.parent.GetComponentsInChildren<TruckHealer>(true);
-        if (rivalHealers.Length != 1 || rivalHealers[0].enabled)
-            return null;
+        var otherHealers = new List<Healer>();
+        foreach (var (crew, truck) in trucks.Where(pair => pair.Key != primary))
+        {
+            var candidates = truck.InteriorCollider.transform.parent.GetComponentsInChildren<TruckHealer>(true);
+            if (candidates.Length != 1 || candidates[0].enabled || otherHealers.Any(healer => healer.Native == candidates[0]))
+                return null;
+            otherHealers.Add(new Healer(crew, truck, candidates[0]));
+        }
         var life = new StockCrewLife(expected, room, scoring, truckClosing,
             avatars.ToDictionary(pair => pair.Value, pair => crews[pair.Key]), stock, crewRevived);
         try
@@ -95,9 +99,12 @@ internal sealed class StockCrewLife : IDisposable
             life.healers.Add(primary, new Healer(primary, source, stock));
             life.Install();
             active = life;
-            life.secondary = rivalHealers[0];
-            life.healers.Add(target.Key, new Healer(target.Key, target.Value, life.secondary));
-            life.secondary.enabled = true;
+            foreach (var healer in otherHealers)
+            {
+                life.rivalHealers.Add(healer.Native);
+                life.healers.Add(healer.Crew, healer);
+                healer.Native.enabled = true;
+            }
             return life;
         }
         catch
@@ -309,7 +316,7 @@ internal sealed class StockCrewLife : IDisposable
 
     private static void AssignHealer(TruckHealer healer)
     {
-        if (active?.secondary != healer)
+        if (active?.rivalHealers.Contains(healer) != true)
             Singleton.SetValue(null, healer);
     }
 
@@ -365,9 +372,10 @@ internal sealed class StockCrewLife : IDisposable
         harmony.UnpatchSelf();
         if (ReferenceEquals(active, this))
             active = null;
-        if (secondary)
-            secondary.enabled = false;
-        if (original && ReferenceEquals(Singleton.GetValue(null), secondary))
+        foreach (var healer in rivalHealers)
+            if (healer)
+                healer.enabled = false;
+        if (original && Singleton.GetValue(null) is TruckHealer singleton && rivalHealers.Contains(singleton))
             Singleton.SetValue(null, original);
     }
 

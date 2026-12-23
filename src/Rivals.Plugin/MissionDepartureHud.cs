@@ -11,9 +11,10 @@ internal sealed class MissionDepartureHud : MonoBehaviour
     private CanvasGroup opacity = null!;
     private float openedAt;
     private float lifetime;
+    private TextMeshProUGUI[] details = [];
 
     public static MissionDepartureHud? Show(Scene map, string heading, IReadOnlyList<string> lines, float seconds,
-        float width = 160f, bool topLeft = false)
+        float width = 160f, bool topLeft = false, float top = 75f)
     {
         if (SceneManager.GetActiveScene() != map || !HUDCanvas.instance)
             return null;
@@ -33,7 +34,7 @@ internal sealed class MissionDepartureHud : MonoBehaviour
             var rect = (RectTransform)root.transform;
             rect.SetParent(HUDCanvas.instance.transform, false);
             rect.anchorMin = rect.anchorMax = rect.pivot = topLeft ? Vector2.up : Vector2.one;
-            rect.anchoredPosition = new Vector2(topLeft ? 18f : -18f, -75f);
+            rect.anchoredPosition = new Vector2(topLeft ? 18f : -18f, -top);
             rect.sizeDelta = new Vector2(width, 25f + 13f * lines.Count);
 
             var backing = root.GetComponent<Image>();
@@ -42,8 +43,9 @@ internal sealed class MissionDepartureHud : MonoBehaviour
 
             var stockText = HaulUI.instance ? HaulUI.instance.GetComponentInChildren<TextMeshProUGUI>(true) : null;
             AddText(rect, stockText, heading, 5f, 14f, FontStyles.Bold);
+            panel.details = new TextMeshProUGUI[lines.Count];
             for (var i = 0; i < lines.Count; i++)
-                AddText(rect, stockText, lines[i], 22f + 13f * i, 11f, FontStyles.Normal);
+                panel.details[i] = AddText(rect, stockText, lines[i], 22f + 13f * i, 11f, FontStyles.Normal);
 
             root.SetActive(true);
             return panel;
@@ -55,7 +57,7 @@ internal sealed class MissionDepartureHud : MonoBehaviour
         }
     }
 
-    private static void AddText(RectTransform parent, TextMeshProUGUI? template, string copy, float y, float size, FontStyles style)
+    private static TextMeshProUGUI AddText(RectTransform parent, TextMeshProUGUI? template, string copy, float y, float size, FontStyles style)
     {
         var text = new GameObject("Notice text", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
         text.transform.SetParent(parent, false);
@@ -82,6 +84,13 @@ internal sealed class MissionDepartureHud : MonoBehaviour
         text.fontStyle = style;
         text.color = Color.white;
         text.raycastTarget = false;
+        return text;
+    }
+
+    internal void SetLine(int index, string text)
+    {
+        if (details[index].text != text)
+            details[index].text = text;
     }
 
     private void LateUpdate()

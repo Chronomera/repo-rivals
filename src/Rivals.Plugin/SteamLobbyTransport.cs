@@ -10,7 +10,7 @@ internal sealed class SteamLobbyTransport : ISocketManager, IConnectionManager, 
 {
     // App-local Steam relay port. It is independent of the game's Photon rooms.
     private const int VirtualPort = 391;
-    private const int Capacity = 12;
+    private const int Capacity = RivalCrewRoster.Capacity;
     private readonly ulong host;
     private readonly ulong local;
     private readonly ulong? expectedGuest;

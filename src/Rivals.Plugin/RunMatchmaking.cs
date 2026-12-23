@@ -8,15 +8,34 @@ internal sealed partial class InternetFixtureLaunch
 {
     private string? matchmakingRunSlot;
     private Room? matchmakingStartingRoom;
+    private bool matchmakingFriendsOnly;
     private DateTimeOffset nextRunSearch;
     private MissionDepartureHud? runReadyNotice;
 
     internal bool RunSearchActive => matchmakingRunSlot is not null || matchmakingStartingRoom is not null;
+    internal bool QueueFriendsOnly => RunSearchActive ? matchmakingFriendsOnly :
+        FriendSearchEnabled && (Preferences.FriendsOnly || !RivalPoolEnabled);
+    internal bool QueueAvailable => RivalPoolEnabled || FriendSearchEnabled || LocalSearchEnabled;
 
-    internal void BeginRivalPoolSearch()
+    internal void JoinQueue()
     {
-        if (RivalPoolEndpoint is not { } endpoint || !BeginAutomaticSearch(endpoint) || friendSearch is not { } search)
+        if (Split.Active || HasPrivateCode || HasCode || RunSearchActive || Searching)
             return;
+        if (QueueFriendsOnly)
+            BeginRunSearch(friendsOnly: true);
+        else if (RivalPoolEnabled)
+            BeginRivalPoolSearch();
+        else if (LocalSearchEnabled)
+            BeginLocalSearch();
+    }
+
+    private void BeginRivalPoolSearch() => BeginRunSearch(friendsOnly: false);
+
+    private void BeginRunSearch(bool friendsOnly)
+    {
+        if (!BeginAutomaticSearch(friendsOnly ? null : RivalPoolEndpoint) || friendSearch is not { } search)
+            return;
+        matchmakingFriendsOnly = friendsOnly;
         matchmakingRunSlot = NativeOriginSaves.SelectedRunSlot;
         // A new private lobby can opt in before the stock game assigns a save slot.
         matchmakingStartingRoom = matchmakingRunSlot is null ? search.Room : null;
@@ -30,7 +49,7 @@ internal sealed partial class InternetFixtureLaunch
         if (runReadyNotice)
             runReadyNotice!.Dismiss();
         runReadyNotice = null;
-        if (friendSearch?.Pool is not null && CanStopSearch)
+        if (friendSearch is not null && CanStopSearch)
             Stop(null);
     }
 
@@ -53,25 +72,24 @@ internal sealed partial class InternetFixtureLaunch
         }
         if (now < nextRunSearch || HasCode || Searching || BlocksMovement || !canSelectInternet() ||
             (matchmakingStartingRoom is null && selected != matchmakingRunSlot) || !StockMissionBootstrap.InModeSwitchStaging() ||
-            !PhotonNetwork.IsMasterClient || PhotonNetwork.CurrentRoom is not { IsOffline: false, IsVisible: false, PlayerCount: 1 } ||
-            RivalPoolEndpoint is not { } endpoint)
+            !PhotonNetwork.IsMasterClient || PhotonNetwork.CurrentRoom is not { IsOffline: false, IsVisible: false, PlayerCount: 1 })
             return;
 
         nextRunSearch = now.AddSeconds(3);
-        BeginAutomaticSearch(endpoint, refreshLoadout: false);
+        BeginAutomaticSearch(matchmakingFriendsOnly ? null : RivalPoolEndpoint, refreshLoadout: false);
     }
 
-    private void ReportStagingAvailability(FriendSearch search, RivalPoolSearch pool, bool ready)
+    private void ReportStagingAvailability(FriendSearch search, bool ready)
     {
         if (!ready)
-            pool.AnnouncedReady = false;
-        else if (RunSearchActive && !pool.AnnouncedReady && !search.Ticket.Queued && StockMissionBootstrap.InTruckStaging())
+            search.AnnouncedReady = false;
+        else if (RunSearchActive && !search.AnnouncedReady && !search.Ticket.Queued && StockMissionBootstrap.InTruckStaging())
         {
             if (runReadyNotice)
                 runReadyNotice!.Dismiss();
             runReadyNotice = MissionDepartureHud.Show(SceneManager.GetActiveScene(), "RIVAL CREW READY",
                 ["Launch from the truck to queue."], 7f);
-            pool.AnnouncedReady = runReadyNotice;
+            search.AnnouncedReady = runReadyNotice;
         }
     }
 }

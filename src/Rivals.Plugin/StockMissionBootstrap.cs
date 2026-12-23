@@ -120,11 +120,14 @@ internal sealed class StockMissionBootstrap : IDisposable
 
     public static StockMissionSpec? LocalLobbyMission()
     {
-        if (!InMatchmakingStaging() || ListedLevels.GetValue(RunManager.instance) is not List<Level> levels)
-            return null;
-        var level = levels.Where(level => level && SemiFunc.RunIsLevel(level)).OrderBy(level => level.name, StringComparer.Ordinal).FirstOrDefault();
-        return level ? new StockMissionSpec(level!.name, (int)Tier.GetValue(RunManager.instance)) : null;
+        return InMatchmakingStaging() && MatchmakingMissionAsset() is { } asset
+            ? new StockMissionSpec(asset, (int)Tier.GetValue(RunManager.instance)) : null;
     }
+
+    internal static string? MatchmakingMissionAsset() => RunManager.instance &&
+        ListedLevels.GetValue(RunManager.instance) is List<Level> levels
+        ? levels.Where(level => level && SemiFunc.RunIsLevel(level)).Select(level => level.name)
+            .OrderBy(name => name, StringComparer.Ordinal).FirstOrDefault() : null;
 
     public static Level? Resolve(StockMissionSpec spec)
     {
@@ -190,7 +193,7 @@ internal sealed class StockMissionBootstrap : IDisposable
             playing = GeneratedMission;
         return playing;
     }
-    public StockTruckSeal? SecondaryTruck => entrances.SecondaryTruck;
+    public IReadOnlyDictionary<Guid, StockTruckSeal>? RivalTrucks => entrances.RivalTrucks;
     public Guid PrimaryCrew => entrances.PrimaryCrew;
     public void BindExtraction(StockCrewExtraction extraction) => extractionHooks!.Bind(extraction);
     internal void RebindRoom(Room rebound) => room = rebound;

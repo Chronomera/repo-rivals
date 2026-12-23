@@ -35,7 +35,7 @@ internal sealed partial class PhotonTransferFixture
     private bool ReconnectPending => reconnectSeats?.Deadline is not null;
     private bool CanReserveReconnect => Failure is null && missionQuorum.Released && !flow.MissionRecovery &&
         transfer.RouteOf(fence.LocalMember) == MemberRoute.Encounter && world is { Settling: false } &&
-        truckDeparture is { Closing: false } && secondTruckDeparture?.Closing != true && lossDeparture is null &&
+        truckDepartures.Count > 0 && truckDepartures.All(truck => !truck.Closing) && lossDeparture is null &&
         SceneManager.GetActiveScene() == reconnectScene;
 
     private void ReserveReconnectSeats(Room room, IReadOnlyDictionary<Guid, Player> actors)
@@ -192,8 +192,8 @@ internal sealed partial class PhotonTransferFixture
         life?.RebindRoom(room);
         loadouts.RebindRoom(room);
         world?.RebindRoom(room);
-        truckDeparture?.RebindRoom(room, actors);
-        secondTruckDeparture?.RebindRoom(room, actors);
+        foreach (var truck in truckDepartures)
+            truck.RebindRoom(room, actors);
         rejoinBound = true;
     }
 

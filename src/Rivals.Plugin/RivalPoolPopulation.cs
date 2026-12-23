@@ -8,13 +8,16 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
     private readonly CancellationTokenSource cancel = new();
     private DateTimeOffset nextHeartbeat;
     private DateTimeOffset nextRead;
-    private (string Region, Guid OwnOffer)? view;
-    private (string Region, Guid OwnOffer)? requestView;
+    private (string Region, Guid OwnOffer, bool Compare)? view;
+    private (string Region, Guid OwnOffer, bool Compare)? requestView;
     private Task<RivalPoolPopulationCounts?>? pending;
+    private RivalsLoadoutSnapshot? requestLoadout;
     private RivalPoolPopulationCounts? counts;
     private bool unavailable;
 
     internal Uri QueueEndpoint => queueEndpoint;
+    internal int? Eligible => counts?.Eligible;
+    internal string[] ExtraMods { get; private set; } = [];
 
     internal string Status
     {
@@ -28,7 +31,7 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
         }
     }
 
-    internal void Poll(DateTimeOffset now, (string Region, Guid OwnOffer)? nextView)
+    internal void Poll(DateTimeOffset now, (string Region, Guid OwnOffer, bool Compare)? nextView)
     {
         if (view != nextView)
         {
@@ -36,6 +39,7 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
             nextRead = default;
             counts = null;
             unavailable = false;
+            ExtraMods = [];
         }
 
         if (pending is { IsCompleted: true } completed)
@@ -45,6 +49,7 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
             {
                 counts = completed.GetAwaiter().GetResult();
                 unavailable = !counts.HasValue;
+                ExtraMods = counts?.ExtraMods is { } extra ? requestLoadout?.ExtraLabels(extra) ?? [] : [];
             }
         }
 
@@ -60,6 +65,7 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
         {
             counts = null;
             unavailable = true;
+            ExtraMods = [];
             nextRead = nextHeartbeat = now.AddSeconds(10);
             return;
         }
@@ -68,8 +74,9 @@ internal sealed class RivalPoolPopulation(Uri queueEndpoint, RivalsModLoadout lo
             nextHeartbeat = now.AddSeconds(10);
         nextRead = now.AddSeconds(2);
         requestView = view;
+        requestLoadout = profile;
         var request = new RivalPoolPopulationRequest(profile.Fingerprint, sharing ? session : Guid.Empty, publish,
-            view?.Region ?? "", view?.OwnOffer ?? Guid.Empty);
+            view?.Region ?? "", view?.OwnOffer ?? Guid.Empty, view is { Compare: true } ? profile.ComparisonLoadout : null);
         pending = RivalPoolHttp.Population(queueEndpoint, request, cancel.Token);
     }
 

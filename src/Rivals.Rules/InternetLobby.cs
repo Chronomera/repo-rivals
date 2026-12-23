@@ -3,27 +3,31 @@ using System.Security.Cryptography;
 
 namespace Rivals.Rules;
 
-public readonly record struct InternetLobbyCode(ulong Host, Guid Secret)
+public readonly record struct InternetLobbyCode(ulong Host, Guid Secret, int CrewCount = 2)
 {
     private const string Prefix = "RIVALS-NET1-";
 
-    public static InternetLobbyCode Create(ulong host)
+    public static InternetLobbyCode Create(ulong host, int crewCount = 2)
     {
+        if (crewCount is < 2 or > 3)
+            throw new ArgumentOutOfRangeException(nameof(crewCount));
         Span<byte> key = stackalloc byte[16];
         RandomNumberGenerator.Fill(key);
-        return new InternetLobbyCode(host, new Guid(key));
+        return new InternetLobbyCode(host, new Guid(key), crewCount);
     }
 
-    public override string ToString() => FormattableString.Invariant($"{Prefix}{Host}-{Secret:N}");
+    public override string ToString() => FormattableString.Invariant($"{Prefix}{Host}-{Secret:N}{(CrewCount == 3 ? "-3" : "")}");
 
     public static InternetLobbyCode? Parse(string? text)
     {
-        if (text is not { Length: > 0 and <= 80 } || !text.Trim().StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) ||
-            text.Trim()[Prefix.Length..].Split('-') is not [var hostId, var secret] ||
-            !ulong.TryParse(hostId, NumberStyles.None, CultureInfo.InvariantCulture, out var host) || host == 0 ||
-            !Guid.TryParseExact(secret, "N", out var token) || token == Guid.Empty)
+        if (text is not { Length: > 0 and <= 80 } || !text.Trim().StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
             return null;
-        return new InternetLobbyCode(host, token);
+        var fields = text.Trim()[Prefix.Length..].Split('-');
+        if (fields is not ([_, _] or [_, _, "3"]) ||
+            !ulong.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var host) || host == 0 ||
+            !Guid.TryParseExact(fields[1], "N", out var token) || token == Guid.Empty)
+            return null;
+        return new InternetLobbyCode(host, token, fields.Length == 3 ? 3 : 2);
     }
 }
 
@@ -62,7 +66,7 @@ public sealed record InternetLobbyState(InternetLobbyStatus Status, string Plan,
 
 // All calls are serialized on the creating game's main thread. A sender is the Steam
 // identity on its relay connection, independent of the ID in a stock Photon roster.
-public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string compatibility)
+public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string compatibility, bool waitForPrivateCrews = false)
 {
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(18);
     private readonly Dictionary<ulong, Peer> peers = new();
@@ -81,7 +85,7 @@ public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string comp
         if (released)
             return peers.ContainsKey(sender);
         RemoveExpired(now);
-        if (expired || !peers.ContainsKey(sender) && peers.Count >= 12)
+        if (expired || !peers.ContainsKey(sender) && peers.Count >= RivalCrewRoster.Capacity)
             return false;
         if (report.Origin is { } origin && (!origin.Seats.Any(member => member.Steam == sender) ||
             (report.Exit.HasValue && origin.Owner != sender)))
@@ -109,7 +113,7 @@ public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string comp
                 ticket = prior;
             }
             else if (match is null)
-                ticket = new Ticket(exit.Ticket, ++nextExitOrder, now.AddSeconds(exit.Seconds));
+                ticket = new Ticket(exit.Ticket, ++nextExitOrder, waitForPrivateCrews ? DateTimeOffset.MaxValue : now.AddSeconds(exit.Seconds));
         }
         peers[sender] = new Peer(report.Origin, now, ticket, report.Ready, report.Armed);
         Advance(now);
@@ -143,7 +147,8 @@ public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string comp
         var waiting = local is null || rivals.Length == 0 ? InternetLobbyStatus.Waiting
             : rivals.All(other => other.Region != local.Region) ? InternetLobbyStatus.DifferentRegion
             : rivals.All(other => !Compatible(local, other)) ? InternetLobbyStatus.DifferentMission
-            : Complete(local) ? InternetLobbyStatus.Eligible : InternetLobbyStatus.Waiting;
+            : Complete(local) && SelectCrews(origins).Any(group => group.Any(local.SameRoster)) ? InternetLobbyStatus.Eligible
+            : InternetLobbyStatus.Waiting;
         return new InternetLobbyState(waiting, "", []);
     }
 
@@ -168,18 +173,37 @@ public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string comp
         var queued = CompleteOrigins().Select(origin => (Origin: origin, Ticket: peers[origin.Owner].Ticket))
             .Where(entry => entry.Ticket is { } ticket && ticket.Until > now)
             .OrderBy(entry => entry.Ticket!.Order).Select(entry => entry.Origin).ToArray();
-        // As with the local queue, match the first pair whose later arrival can start it.
-        for (var later = 1; later < queued.Length; later++)
-            for (var earlier = 0; earlier < later; earlier++)
-                if (Compatible(queued[earlier], queued[later]) &&
-                    queued[earlier].Seats.Concat(queued[later].Seats).Any(seat => seat.Steam == code.Host))
-                {
-                    CreateMatch(queued[earlier], queued[later], now);
-                    return;
-                }
+        if (SelectCrews(queued).FirstOrDefault() is { } group)
+            CreateMatch(group, now);
     }
 
-    private void CreateMatch(InternetLobby first, InternetLobby second, DateTimeOffset now)
+    private IEnumerable<InternetLobby[]> SelectCrews(IReadOnlyList<InternetLobby> options)
+    {
+        for (var later = 1; later < options.Count; later++)
+            for (var earlier = 0; earlier < later; earlier++)
+            {
+                var a = options[earlier];
+                var b = options[later];
+                if (!Compatible(a, b))
+                    continue;
+                if (code.CrewCount == 2 && HasHost([a, b]))
+                    yield return [a, b];
+                else if (code.CrewCount == 3)
+                {
+                    for (var first = 0; first < earlier; first++)
+                    {
+                        var c = options[first];
+                        if (Compatible(c, a) && Compatible(c, b) && HasHost([c, a, b]))
+                            yield return [c, a, b];
+                    }
+                }
+            }
+    }
+
+    private bool HasHost(IReadOnlyList<InternetLobby> group) => group.Sum(lobby => lobby.Seats.Length) <= RivalCrewRoster.Capacity &&
+        group.Any(lobby => lobby.Seats.Any(seat => seat.Steam == code.Host));
+
+    private void CreateMatch(InternetLobby[] group, DateTimeOffset now)
     {
         var participants = new Dictionary<ulong, Participant>();
         LocalLobbyRegistration Register(InternetLobby origin)
@@ -190,7 +214,7 @@ public sealed class InternetLobbyCoordinator(InternetLobbyCode code, string comp
                 origin.Region, origin.Mission, origin.Seats.ToDictionary(seat => participants[seat.Steam].Member, seat => seat.Photon));
         }
 
-        var text = string.Join("\n", LocalLobbyPool.DescribePair(Register(first), Register(second), now.AddMinutes(3)));
+        var text = string.Join("\n", LocalLobbyPool.DescribeEncounter(group.Select(Register).ToArray(), now.AddMinutes(3)));
         if (FixtureInvitation.Parse(text, compatibility, now) is { } invitation)
             match = new Match(text, invitation, participants);
     }

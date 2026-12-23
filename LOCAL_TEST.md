@@ -4,7 +4,7 @@ For one PC and one Steam account, use the configurable synthetic rivals test des
 
 ## Synthetic rivals
 
-Install **R.E.P.O Rivals 0.1.47** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`. This guide uses the defaults from `[Hotkeys]`.
+Install **R.E.P.O Rivals 1.0.0** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`. This guide uses the defaults from `[Hotkeys]`.
 
 ```ini
 [Testing]
@@ -36,7 +36,7 @@ Read the expanded warning from the button side, then walk sideways while keeping
 This experimental F7 mode discovers two one-player private crews running under the same Windows account. A live gameplay trial still requires two independently authenticated Steam game clients and disposable runs. The automated queue and pipe checks use test identities and can run without either client.
 
 1. Quit the game, set `EnableLocalDiscoveryTest = true` under `[Matchmaking]` in `BepInEx/config/repo.rivals.cfg`, and relaunch both Rivals-only profiles. Use two separate mod profiles for independent test runs and leave `PrivateInvitationDirectory` blank for this trial.
-2. Create one private stock lobby per client. In each lobby, open **Rivals multiplayer → Find rivals** and select **This PC**. If Steam friend discovery and the coordinator are both off, choose **Start search** instead. The opt-in covers the next launch. Both clients should see that another compatible crew is staging before either travels.
+2. Create one private stock lobby per client. In each lobby, open **REPO Rivals → Settings** and select **This PC**. The opt-in covers the next launch. Both clients should see that another compatible crew is staging before either travels.
 3. Start both missions within the queue window. The default is 60 seconds from **Start Game** and 10 seconds for truck staging launches. The first eligible launch gets host priority. Once the original maps are ready, the private transfer still needs the stock roster, region, readiness, and save checks. Leaving the lobby or missing the queue window returns the attempt to stock play.
 4. Repeat with **Stop searching**, then with one client outside the window or with `EncounterChancePercent = 0`. Check that both clients continue their own runs. For another attempt, opt in again while staging.
 
@@ -44,7 +44,7 @@ The local queue stores short-lived ticket IDs, compatibility digests, region, an
 
 ## Shared-folder gameplay test
 
-Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.47` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
+Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `1.0.0` files. Give each client its own mod profile and Steam test account. The local fixture coordinates two stock private lobbies. Each Steam session still handles its own game login.
 
 ## Set up the pair
 

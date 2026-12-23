@@ -89,7 +89,8 @@ public static class InternetLobbyWire
         var plan = reader.ReadString();
         var count = reader.ReadByte();
         var matched = status is InternetLobbyStatus.Matched or InternetLobbyStatus.Released;
-        if (status > InternetLobbyStatus.Expired || (matched ? plan.Length == 0 : plan.Length != 0 || count != 0) || count > 12)
+        if (status > InternetLobbyStatus.Expired || (matched ? plan.Length == 0 : plan.Length != 0 || count != 0) ||
+            count > RivalCrewRoster.Capacity)
             return null;
         var receipts = new FixtureReadiness[count];
         for (var i = 0; i < receipts.Length; i++)

@@ -1,12 +1,12 @@
 # R.E.P.O Rivals
 
-Two crews can loot the same building in separate R.E.P.O. runs. Each crew brings its own truck, extractors, quota, and save. Help the other crew haul valuables, race them to the good loot, or fight over it.
+Up to three crews can loot the same building in separate R.E.P.O. runs. Each crew brings its own truck, extractors, quota, and save. Help rivals haul valuables, race them to the good loot, or fight over it.
 
 ## Get started
 
 1. In **Thunderstore Mod Manager**, select **R.E.P.O.** and install **Rivals** by **Mana_Engine**. The manager installs BepInExPack with it.
 2. Everyone playing needs **the same Rivals version and shared mods**. Rivals ignores client-only packages described below. Launch with **Modded**.
-3. Each crew makes **its own private lobby**. Open **Rivals multiplayer** in that lobby, or press **F7**.
+3. In a private lobby, look for **REPO Rivals** in the top right. Press **F7** to open **Rivals Settings** or the group roster once a Rival Lobby run starts.
 
 ## Hotkeys
 
@@ -14,7 +14,7 @@ With the game closed, edit `[Hotkeys]` in your profile's `BepInEx/config/repo.ri
 
 | Setting | Default | Action |
 | --- | --- | --- |
-| `Multiplayer` | `F7` | Open Rivals multiplayer |
+| `Multiplayer` | `F7` | Open Rivals Settings or Rival Groups |
 | `SoloDebug` | `F8` | Open solo debug when enabled |
 | `SurrenderVote` | `F9` | Open the surrender vote when eligible |
 
@@ -24,17 +24,24 @@ Use Unity key names such as `F10` or `Home`. Set a shortcut to `None` to disable
 
 | Who you want to meet | What to choose |
 | --- | --- |
-| Anyone | **Find rivals → Public rivals**. The built-in pool pairs two one-player crews with matching mods. |
-| Steam friends | **Find rivals → Steam friends**. Both players start searching from their own one-player lobbies. |
-| A specific crew | One crew chooses **Host a code → Copy code** and shares it privately. On the other crew, choose **Join a code → Paste code → Join**. Wait for **Both private crews are ready**. |
+| Anyone | **Join Queue** in a one-player private lobby. Public queue searches for the rest of your run. |
+| Steam friends | Turn on **Friends only** in **Settings**, then choose **Join Queue**. Friends can opt in from their own one-player lobbies. |
+| Private crews | Choose **Private crews 2** or **3** in **Settings**, then **Host a code → Copy code**. The other crews choose **Join a code** from their own private lobbies. |
+| Players in one recruiting lobby | Choose **Create Rival Lobby** to switch the current lobby to three rosters. Pick a crew, then the host starts the run. |
 
 Start your missions close together. From **Start Game**, the first crew waits up to **60 seconds** by default. On later missions, search while you're in the truck before launch. The wait there is **10 seconds** by default. If the window runs out, you continue your own mission. Your regular lobbies stay private.
 
-Choose **Find rivals → Public rivals** to search at each eligible truck staging stop for the rest of the run. **Rival crew ready** appears when a compatible crew is searching. Launch from the truck to queue. **Stop run search** turns off the opt-in. Leaving the run or losing it also clears the opt-in.
+The queue resumes at eligible truck stops until you choose **Leave Queue**, leave the run, or lose it. **Rival crew ready** appears when a compatible crew is searching. A solo player in the queue can also choose **Join Rival Lobby** when a compatible recruiting lobby is offered.
+
+Private codes wait for the chosen number of crews again at each map. **Continue without rivals** lets your crew load the current map on its own while the code is waiting.
+
+A Rival Lobby holds up to six players in each of its three crews. While recruiting, the host can choose **Return to Standard Lobby** once everyone fits within the normal player cap. Each group gets a separate crew lobby for staging and shops. Press **F7** to open **Rival Groups** and request a swap at the next shared staging transition. The crew captain stays with the crew that owns the save.
 
 Private codes show build, Photon region, and mod-loadout mismatches. Open **Compare mods → Share mod list** on both clients to compare plugin IDs, versions, and files. **Copy details** copies the differences.
 
-The **Rivals multiplayer** panel (F7) shows **Eligible queue** for compatible players waiting for a match in your Photon region. **Compatible online** counts other compatible Rivals sessions across all regions, including players outside the queue. While Rivals is enabled, it sends a temporary session ID and mod fingerprint to the configured pool. Set `ShareOnlinePresence = false` under `[Matchmaking]` in `BepInEx/config/repo.rivals.cfg` to view counts without contributing your session.
+The top-right mission HUD shows eligible groups in your Photon region and whether any rivals are on your map. **Rivals Settings** shows compatible online sessions across regions. Use **Share presence** to control whether your own session contributes to the online count.
+
+**Rivals found, but you have extra mods** appears when a crew in the public queue has a subset of your shared loadout and no exact match is available. **View mods** lists the extra items on your profile for the closest match.
 
 ## Client-side mods
 

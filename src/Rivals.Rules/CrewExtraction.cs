@@ -69,8 +69,8 @@ public sealed class CrewExtractionPlan
     {
         var crews = origins.OrderBy(origin => origin.Crew).ToArray();
         var sites = locations.OrderBy(site => site.View).ToArray();
-        if (crews.Length != 2 || crews.Any(crew => crew.Crew == Guid.Empty || !crew.Quota.Valid || !crew.Door.Valid) ||
-            crews[0].Crew == crews[1].Crew || sites.Length < crews.Sum(crew => crew.Quota.Points) ||
+        if (crews.Length is < 2 or > 3 || crews.Any(crew => crew.Crew == Guid.Empty || !crew.Quota.Valid || !crew.Door.Valid) ||
+            crews.Select(crew => crew.Crew).Distinct().Count() != crews.Length || sites.Length < crews.Sum(crew => crew.Quota.Points) ||
             sites.Any(site => site.View <= 0 || !site.Position.Valid) || sites.Select(site => site.View).Distinct().Count() != sites.Length)
             return null;
 
@@ -84,56 +84,117 @@ public sealed class CrewExtractionPlan
                 if (!sites.Any(site => site.View == view) || !openingOwners.TryAdd(view, crew))
                     return null;
         }
-        var requiredA = crews[0].Quota.Points;
-        var requiredB = crews[1].Quota.Points;
-        var best = new long[sites.Length + 1, requiredA + 1, requiredB + 1];
-        var choice = new byte[sites.Length, requiredA + 1, requiredB + 1];
-        for (var a = 0; a <= requiredA; a++)
-            for (var b = 0; b <= requiredB; b++)
-                best[sites.Length, a, b] = a == 0 && b == 0 ? 0 : long.MaxValue;
+        var sizes = crews.Select(crew => crew.Quota.Points + 1).ToArray();
+        var steps = new int[crews.Length];
+        var stateCount = 1;
+        for (var crew = 0; crew < crews.Length; crew++)
+        {
+            steps[crew] = stateCount;
+            stateCount *= sizes[crew];
+        }
+        var future = new long[stateCount];
+        var current = new long[stateCount];
+        Array.Fill(future, long.MaxValue);
+        future[0] = 0;
+        var choice = new byte[sites.Length, stateCount];
+        var costs = new long?[crews.Length];
 
         for (var i = sites.Length - 1; i >= 0; i--)
         {
             var reserved = openingOwners.TryGetValue(sites[i].View, out var owner);
-            var costA = !reserved || owner == crews[0].Crew ? routeCost(crews[0], sites[i]) : null;
-            var costB = !reserved || owner == crews[1].Crew ? routeCost(crews[1], sites[i]) : null;
-            for (var a = 0; a <= requiredA; a++)
+            for (var crew = 0; crew < crews.Length; crew++)
+                costs[crew] = !reserved || owner == crews[crew].Crew ? routeCost(crews[crew], sites[i]) : null;
+            for (var state = 0; state < stateCount; state++)
             {
-                for (var b = 0; b <= requiredB; b++)
+                var best = reserved ? long.MaxValue : future[state];
+                byte selected = 0;
+                for (var crew = 0; crew < crews.Length; crew++)
                 {
-                    // Each point can go to just one crew. A point accessible to both may
-                    // have to go to the crew with fewer alternatives.
-                    var skip = reserved ? long.MaxValue : best[i + 1, a, b];
-                    var useA = a > 0 ? WithRoute(costA, best[i + 1, a - 1, b]) : long.MaxValue;
-                    var useB = b > 0 ? WithRoute(costB, best[i + 1, a, b - 1]) : long.MaxValue;
-                    var lowest = Math.Min(skip, Math.Min(useA, useB));
-                    best[i, a, b] = lowest;
-                    choice[i, a, b] = lowest == long.MaxValue ? (byte)0 : lowest == useA ? (byte)1 : lowest == useB ? (byte)2 : (byte)0;
+                    if (state / steps[crew] % sizes[crew] == 0)
+                        continue;
+                    var route = WithRoute(costs[crew], future[state - steps[crew]]);
+                    if (route < best || route == best && route != long.MaxValue && selected == 0)
+                    {
+                        best = route;
+                        selected = (byte)(crew + 1);
+                    }
                 }
+                current[state] = best;
+                choice[i, state] = selected;
             }
+            (current, future) = (future, current);
         }
 
-        if (best[0, requiredA, requiredB] == long.MaxValue)
+        var remaining = stateCount - 1;
+        if (future[remaining] == long.MaxValue)
             return null;
         var points = new Dictionary<int, CrewExtractionPoint>();
         for (var i = 0; i < sites.Length; i++)
         {
-            var assignment = choice[i, requiredA, requiredB];
+            var assignment = choice[i, remaining];
             if (assignment == 0)
                 continue;
             var crew = crews[assignment - 1];
             var view = sites[i].View;
             points.Add(view, new CrewExtractionPoint(view, crew.Crew, crew.Quota.PerPoint));
-            if (assignment == 1)
-                requiredA--;
-            else
-                requiredB--;
+            remaining -= steps[assignment - 1];
         }
         return new CrewExtractionPlan(crews.ToDictionary(crew => crew.Crew, crew => crew.Quota), points, openingPoints);
     }
 
     private static long WithRoute(long? cost, long remainder) => cost is >= 0 && remainder < long.MaxValue - cost.Value
         ? remainder + cost.Value : long.MaxValue;
+
+    public static bool CanFundCrews(IEnumerable<CrewQuota> quotas, IEnumerable<int> startingLoot)
+    {
+        var crews = quotas.ToArray();
+        if (crews.Length == 2)
+            return CanFundBoth(crews, startingLoot);
+        if (crews.Length != 3 || crews.Any(quota => !quota.Valid))
+            return false;
+        var goals = crews.Select(quota => (long)quota.Total).OrderBy(goal => goal).ToArray();
+        var values = startingLoot.Where(value => value > 0).OrderByDescending(value => value).ToArray();
+        var available = values.Sum(value => (long)value);
+        if (available < goals.Sum())
+            return false;
+
+        var remaining = goals.ToArray();
+        foreach (var value in values)
+        {
+            var poorest = Array.IndexOf(remaining, remaining.Max());
+            remaining[poorest] -= value;
+            if (remaining.All(goal => goal <= 0))
+                return true;
+        }
+
+        // The third crew gets what is left after funding the other two with disjoint items.
+        var maximumSpent = available - goals[2];
+        var spentByFunding = new Dictionary<(long First, long Second), long> { [(0, 0)] = 0 };
+        foreach (var value in values)
+        {
+            foreach (var (funded, spent) in spentByFunding.ToArray())
+            {
+                var nextSpent = spent + value;
+                if (nextSpent > maximumSpent)
+                    continue;
+                if (funded.First < goals[0])
+                    Record((Math.Min(goals[0], funded.First + value), funded.Second), nextSpent);
+                if (funded.Second < goals[1])
+                    Record((funded.First, Math.Min(goals[1], funded.Second + value)), nextSpent);
+            }
+            if (spentByFunding.ContainsKey((goals[0], goals[1])))
+                return true;
+            if (spentByFunding.Count > 50_000)
+                return false;
+        }
+        return false;
+
+        void Record((long First, long Second) funded, long spent)
+        {
+            if (!spentByFunding.TryGetValue(funded, out var prior) || spent < prior)
+                spentByFunding[funded] = spent;
+        }
+    }
 
     public static bool CanFundBoth(IEnumerable<CrewQuota> quotas, IEnumerable<int> startingLoot)
     {

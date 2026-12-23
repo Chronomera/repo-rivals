@@ -24,6 +24,7 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     private const float HighlightWidth = 0.92f;
     private const float HighlightHeight = 0.88f;
     private static readonly FieldInfo LobbyInvite = Field<MenuPageLobby>("inviteButton");
+    private static readonly FieldInfo LobbyPlayerList = Field<MenuPageLobby>("playerListTransform");
     private static readonly FieldInfo CurrentPage = Field<MenuManager>("currentMenuPage");
     private static readonly FieldInfo PageState = Field<MenuPage>("currentPageState");
     private static readonly FieldInfo Header = Field<MenuPage>("menuHeader");
@@ -44,39 +45,146 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     private static readonly FieldInfo InputLimit = Field<MenuTextInput>("maxLength");
     private static readonly FieldInfo InputUpperOnly = Field<MenuTextInput>("upperOnly");
     private static readonly FieldInfo ButtonLabel = Field<MenuButton>("buttonTextString");
+    private static readonly FieldInfo ButtonAutoResize = Field<MenuButton>("resizeButton");
+    private static readonly FieldInfo ButtonMiddleResize = Field<MenuButton>("middleAutoResize");
+    private static readonly FieldInfo ButtonMiddleAlign = Field<MenuButton>("middleAlignFix");
+    private static readonly FieldInfo ButtonRtlAdjust = Field<MenuButton>("autoRightToLeftAdjustment");
+    private static readonly FieldInfo ButtonPopupDisabled = Field<MenuButtonPopUp>("disabled");
     private static readonly PropertyInfo PageInteractable = AccessTools.DeclaredProperty(typeof(MenuPage), "isInteractable");
     private static readonly PropertyInfo ButtonSelectable = AccessTools.DeclaredProperty(typeof(MenuButton), "menuSelectableElement");
     private static readonly PropertyInfo InputSelectable = AccessTools.DeclaredProperty(typeof(MenuTextInput), "menuSelectableElement");
     private static readonly MethodInfo RefreshInput = AccessTools.DeclaredMethod(typeof(MenuTextInput), "InputTextSet");
-    private MenuButton? lobbyEntry;
+    private RectTransform? lobbySection;
+    private MenuButton? queueEntry;
+    private MenuButton? viewModsEntry;
+    private MenuButton? splitEntry;
+    private MenuButton? recruitEntry;
+    private RivalGroupsMenu? groups;
+    private MenuPageLobby? stockLobby;
+    private TextMeshProUGUI? lobbyStatus;
     private MenuPage? page;
     private MenuPage? joinPage;
     private MenuButton? first;
     private MenuButton? second;
     private MenuButton? third;
     private MenuButton? discover;
+    private MenuButton? friendsOnly;
+    private MenuButton? sharePresence;
+    private MenuButton? privateCrews;
+    private MenuButton? localSearch;
     private MenuButton? paste;
     private TextMeshProUGUI? body;
     private TextMeshProUGUI? joinHelp;
-    private bool showSearchConsent;
     private bool showComparison;
+    private bool showExtraMods;
+    private int extraModsPage;
+    private const int ModsPerPage = 7;
 
-    public bool IsOpen => IsOpenPage(page) || IsOpenPage(joinPage);
-    internal bool ShowsPopulation => IsOpenPage(page);
+    public bool IsOpen => IsOpenPage(page) || IsOpenPage(joinPage) || groups?.IsOpen == true;
+    internal bool ShowsPopulation => IsOpenPage(page) || lobbySection && lobbySection.gameObject.activeInHierarchy;
 
     public void AttachLobbyEntry(MenuPageLobby? stock)
     {
-        var eligible = stock && PhotonNetwork.CurrentRoom is { IsOffline: false, IsVisible: false };
-        if (lobbyEntry && (!eligible || lobbyEntry.GetComponentInParent<MenuPageLobby>() != stock))
+        var eligible = stock && PhotonNetwork.CurrentRoom is { IsOffline: false } && StockMissionBootstrap.InMatchmakingStaging();
+        if (lobbySection && (!eligible || lobbySection.parent != stock!.transform))
             RemoveLobbyEntry();
-        if (!eligible || lobbyEntry || LobbyInvite.GetValue(stock) is not MenuButton invite || !invite ||
-            invite.transform.parent?.parent?.Find("CenterGroup") is not { } column || !column ||
-            !column.TryGetComponent<VerticalLayoutGroup>(out _) ||
-            column.GetComponentInChildren<MenuButton>(true) is not { } template || !template)
+        if (!eligible || lobbySection || !stock!.TryGetComponent<MenuPage>(out var native) ||
+            LobbyInvite.GetValue(stock) is not MenuButton invite || !invite ||
+            Header.GetValue(native) is not TextMeshProUGUI heading || !heading)
             return;
 
-        // The centre column has one stock button. The neighbouring columns already have two rows.
-        lobbyEntry = CloneButton(template, column, "Rivals multiplayer", Open);
+        lobbySection = (RectTransform)new GameObject("REPO Rivals", typeof(RectTransform)).transform;
+        stockLobby = stock;
+        lobbySection.SetParent(stock.transform, false);
+        lobbySection.anchorMin = lobbySection.anchorMax = lobbySection.pivot = Vector2.one;
+        lobbySection.anchoredPosition = new Vector2(-18f, -22f);
+        lobbySection.sizeDelta = new Vector2(218f, 206f);
+        var title = LobbyLabel(heading, "REPO Rivals", 15f);
+        CentreRow(title.rectTransform, 85f, 204f, 26f);
+        queueEntry = CloneOption(invite, lobbySection, "Join Queue", QueueAction, -53f, 58f, 100f);
+        CloneOption(invite, lobbySection, "Settings", Open, 53f, 58f, 100f);
+        lobbyStatus = LobbyLabel(heading, "", 11f);
+        CentreRow(lobbyStatus.rectTransform, 1f, 208f, 34f);
+        viewModsEntry = CloneOption(invite, lobbySection, "View mods", ShowExtraMods, 0f, -28f, 102f);
+        splitEntry = CloneOption(invite, lobbySection, "Create Rival Lobby", SplitAction, 0f, 31f, 164f);
+        recruitEntry = CloneOption(invite, lobbySection, "Join Rival Lobby", lobby.Split.JoinRecruitingLobby, 0f, -57f, 154f);
+        RefreshLobbyEntry();
+    }
+
+    private TextMeshProUGUI LobbyLabel(TextMeshProUGUI template, string copy, float size)
+    {
+        var label = new GameObject("Rivals text", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
+        label.rectTransform.SetParent(lobbySection, false);
+        label.font = template.font;
+        label.fontSharedMaterial = template.fontSharedMaterial;
+        label.color = template.color;
+        label.alignment = TextAlignmentOptions.Center;
+        label.text = copy;
+        label.fontSizeMin = 9f;
+        label.fontSizeMax = size;
+        label.enableAutoSizing = true;
+        label.raycastTarget = false;
+        label.richText = false;
+        return label;
+    }
+
+    private bool InQueue => lobby.Searching || lobby.RunSearchActive;
+
+    private void RefreshLobbyEntry()
+    {
+        var hasExtra = lobby.ExtraQueueMods.Length > 0;
+        SetButton(queueEntry, lobby.HasPrivateCode || lobby.Split.Active ? null : InQueue ? "Leave Queue" : lobby.QueueAvailable ? "Join Queue" : null);
+        SetButton(viewModsEntry, hasExtra ? "View mods" : null);
+        SetButton(splitEntry, lobby.Split.Recruiting ? lobby.Split.CanRevert ? "Return to Standard Lobby" : null :
+            lobby.Split.Active ? "Rival Groups" :
+            !lobby.HasPrivateCode && !InQueue && PhotonNetwork.IsMasterClient && PhotonNetwork.CurrentRoom is { IsVisible: false }
+                ? "Create Rival Lobby" : null);
+        SetButton(recruitEntry, lobby.Split.HasJoinOffer ? "Join Rival Lobby" : null);
+        if (lobbyStatus)
+        {
+            var copy = hasExtra ? "Rivals found, but you have extra mods" : lobby.Split.Active ? lobby.Split.Status :
+                lobby.HasPrivateCode ? $"Private code · {lobby.PrivateCrewCount} crews" :
+                InQueue ? lobby.RunSearchActive ? (lobby.QueueFriendsOnly ? "Friends-only queue" : "Public queue is on") : lobby.Message :
+                lobby.Message;
+            if (lobbyStatus!.text != copy)
+                lobbyStatus.text = copy;
+        }
+    }
+
+    private void SplitAction()
+    {
+        if (lobby.Split.Recruiting)
+            lobby.Split.Revert();
+        else if (lobby.Split.Active)
+            OpenGroups();
+        else
+            lobby.Split.Create();
+        Refresh();
+    }
+
+    internal void OpenGroups()
+    {
+        if (groups?.IsOpen == true || lobby.Split.Recruiting)
+            return;
+        Close();
+        (groups ??= new RivalGroupsMenu(lobby.Split)).Open();
+    }
+
+    private void ShowExtraMods()
+    {
+        showExtraMods = true;
+        extraModsPage = 0;
+        Open();
+        Refresh();
+    }
+
+    private void QueueAction()
+    {
+        if (InQueue)
+            lobby.StopSearch();
+        else
+            lobby.JoinQueue();
+        Refresh();
     }
 
     public void Open()
@@ -93,28 +201,56 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         first = primary;
         second = secondary;
         body = content;
-        SetTitle(page!, "Rivals multiplayer");
-        LayoutOptions(page!, body, (RectTransform)second.transform.parent, 490f);
+        SetTitle(page!, "Rivals Settings");
+        LayoutOptions(page!, body, (RectTransform)second.transform.parent, 504f, height: 252f, bodyY: 25f, bodyHeight: 92f);
         BindButton(first, FirstAction);
         BindButton(second, SecondAction);
         third = CloneButton(second, second.transform.parent, "Back", ThirdAction);
         var row = (RectTransform)second.transform.parent;
         discover = CloneButton(second, row, "Find rivals", DiscoverAction);
         discover.transform.SetSiblingIndex(third.transform.GetSiblingIndex());
+        friendsOnly = CloneOption(second, page!.transform, "Friends only",
+            () => lobby.Preferences.FriendsOnly = !lobby.Preferences.FriendsOnly, -174f, -49f, 113f);
+        sharePresence = CloneOption(second, page.transform, "Share presence",
+            () => lobby.Preferences.SharePresence = !lobby.Preferences.SharePresence, -53f, -49f, 123f);
+        privateCrews = CloneOption(second, page.transform, "Private crews",
+            () => lobby.Preferences.PrivateCrews = 5 - lobby.Preferences.PrivateCrews, 75f, -49f, 117f);
+        localSearch = CloneOption(second, page.transform, "This PC", lobby.BeginLocalSearch, 187f, -49f, 96f);
         CompactHighlight(page!);
         Refresh();
     }
 
     public void Refresh()
     {
+        RefreshLobbyEntry();
+        if (stockLobby && lobby.Split.Recruiting && LobbyPlayerList.GetValue(stockLobby) is RectTransform stockList && stockList)
+            (groups ??= new RivalGroupsMenu(lobby.Split)).AttachLobby(stockLobby!, stockList);
+        else
+            groups?.DetachLobby();
+        groups?.Refresh();
         if (!IsOpenPage(page))
             return;
         showComparison &= lobby.CanCompareInvite;
-        SetButton(discover, showComparison || lobby.Searching || lobby.RunSearchActive ? null :
-            lobby.CanCompareInvite ? "Compare mods" : lobby.HasCode ? null :
-            !showSearchConsent && (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled || lobby.LocalSearchEnabled) ? "Find rivals" :
-            showSearchConsent && lobby.RivalPoolEnabled && lobby.FriendSearchEnabled && lobby.LocalSearchEnabled ? "This PC" : null);
-        if (showComparison)
+        var idle = !showExtraMods && !showComparison && !InQueue && !lobby.HasPrivateCode && !lobby.Split.Active;
+        SetButton(friendsOnly, idle && lobby.FriendSearchEnabled && lobby.RivalPoolEnabled ?
+            $"Friends only  {(lobby.Preferences.FriendsOnly ? "On" : "Off")}" : null);
+        SetButton(sharePresence, !showExtraMods && !showComparison && lobby.RivalPoolEnabled ?
+            $"Share presence  {(lobby.Preferences.SharePresence ? "On" : "Off")}" : null);
+        SetButton(privateCrews, idle ? $"Private crews  {lobby.Preferences.PrivateCrews}" : null);
+        SetButton(localSearch, idle && lobby.LocalSearchEnabled ? "This PC" : null);
+        SetButton(discover, !showExtraMods && lobby.CanCompareInvite && !showComparison ? "Compare mods" :
+            idle && lobby.QueueAvailable && StockMissionBootstrap.InMatchmakingStaging() ? "Join Queue" : null);
+        if (showExtraMods)
+        {
+            var extras = lobby.ExtraQueueMods;
+            extraModsPage = Math.Clamp(extraModsPage, 0, Math.Max(0, (extras.Length - 1) / ModsPerPage));
+            SetButton(first, extraModsPage > 0 ? "Previous" : null);
+            SetButton(second, "Back");
+            SetButton(third, (extraModsPage + 1) * ModsPerPage < extras.Length ? "Next" : null);
+            SetBody(extras.Length == 0 ? "No extra mods to show." :
+                "Your extra mods\n" + string.Join("\n", extras.Skip(extraModsPage * ModsPerPage).Take(ModsPerPage)), includePopulation: false);
+        }
+        else if (showComparison)
         {
             var differences = lobby.InviteDifferences();
             SetButton(first, lobby.SharingInviteMods ? "Stop sharing" : "Share mod list");
@@ -123,68 +259,50 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
             SetBody(differences.Length == 0 ? lobby.InviteComparisonStatus :
                 string.Join("\n", differences.Take(4)) + (differences.Length > 4 ? "\nCopy details for the full list." : ""));
         }
-        else if (lobby.Searching)
+        else if (InQueue)
         {
-            SetButton(first, lobby.RunSearchActive ? "Stop run search" : lobby.CanStopSearch ? "Stop searching" : null);
+            SetButton(first, lobby.RunSearchActive || lobby.CanStopSearch ? "Leave Queue" : null);
             SetButton(second, "Close");
             SetButton(third, null);
-            SetBody(lobby.RunSearchActive ? $"Run matchmaking is on.\n{lobby.Message}" : lobby.Message);
+            SetBody(lobby.Searching ? lobby.Message : "Queue resumes at the next truck stop.");
         }
-        else if (lobby.RunSearchActive)
-        {
-            SetButton(first, "Stop run search");
-            SetButton(second, "Close");
-            SetButton(third, null);
-            SetBody("Run matchmaking is on. Search resumes in eligible truck staging.");
-        }
-        else if (showSearchConsent)
-        {
-            SetButton(first, lobby.RivalPoolEnabled ? "Public rivals" : "Start search");
-            SetButton(second, "Back");
-            SetButton(third, lobby.RivalPoolEnabled && lobby.FriendSearchEnabled ? "Steam friends"
-                : (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled) && lobby.LocalSearchEnabled ? "This PC" : null);
-            SetBody(lobby.RivalPoolEnabled
-                ? "Search at each truck stop for the rest of your run. Public rivals shares your Steam ID with the pool. Your lobby stays private. PvP and stolen loot can end your run."
-                : lobby.FriendSearchEnabled
-                ? "Steam friends playing R.E.P.O. can see that you're searching. Two private solo crews can share the next mission. PvP and stolen loot can end your run."
-                : "This Windows account only. Two private solo crews can share the next mission. PvP and stolen loot can end your run.");
-        }
-        else if (lobby.HasCode)
+        else if (lobby.HasPrivateCode)
         {
             var code = lobby.HostedCode;
             SetButton(first, code is not null ? "Copy code" : lobby.CanCancelCode ? "Cancel code" : null);
             SetButton(second, "Close");
-            SetButton(third, code is not null && lobby.CanCancelCode ? "Cancel code" : null);
+            SetButton(third, lobby.CanContinueWithoutRivals ? "Continue without rivals" : code is not null && lobby.CanCancelCode ? "Cancel code" : null);
             var status = lobby.InviteMismatch ?? lobby.Message;
             SetBody(code is not null ? $"Share this code with the other crew.\n{code}\n\n{status}" : status);
+        }
+        else if (lobby.Split.Active)
+        {
+            SetButton(first, "Rival Groups");
+            SetButton(second, "Close");
+            SetButton(third, null);
+            SetBody(lobby.Split.Status);
         }
         else
         {
             SetButton(first, "Host a code");
             SetButton(second, "Join a code");
-            SetButton(third, "Back");
-            var help = "Host generates a shareable code. Join uses your friend's code.\nBoth crews need separate private R.E.P.O. lobbies to pair.";
+            SetButton(third, "Close");
+            var help = "Private codes wait for the selected number of crews.\nJoin Queue searches for the run from a one-player private lobby.";
             SetBody(string.IsNullOrEmpty(lobby.Message) ? help : lobby.Message);
         }
     }
 
     private void FirstAction()
     {
-        if (showComparison)
+        if (showExtraMods)
+            extraModsPage--;
+        else if (showComparison)
             lobby.ToggleInviteMods();
-        else if (lobby.Searching || lobby.RunSearchActive)
+        else if (InQueue)
             lobby.StopSearch();
-        else if (showSearchConsent)
-        {
-            showSearchConsent = false;
-            if (lobby.RivalPoolEnabled)
-                lobby.BeginRivalPoolSearch();
-            else if (lobby.FriendSearchEnabled)
-                lobby.BeginFriendSearch();
-            else
-                lobby.BeginLocalSearch();
-        }
-        else if (!lobby.HasCode)
+        else if (lobby.Split.Active && !lobby.HasPrivateCode)
+            OpenGroups();
+        else if (!lobby.HasPrivateCode)
             lobby.HostCode();
         else if (lobby.HostedCode is not null)
             lobby.CopyCode();
@@ -195,36 +313,34 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void SecondAction()
     {
-        if (showComparison)
+        if (showExtraMods)
+        {
+            showExtraMods = false;
+            Refresh();
+        }
+        else if (showComparison)
         {
             showComparison = false;
             Refresh();
         }
-        else if (lobby.HasCode || lobby.Searching || lobby.RunSearchActive)
+        else if (lobby.HasPrivateCode || InQueue || lobby.Split.Active)
             Close();
-        else if (showSearchConsent)
-        {
-            showSearchConsent = false;
-            Refresh();
-        }
         else
             OpenJoin();
     }
 
     private void ThirdAction()
     {
-        if (showComparison)
-            GUIUtility.systemCopyBuffer = string.Join("\n", lobby.InviteDifferences());
-        else if (showSearchConsent)
+        if (showExtraMods)
         {
-            showSearchConsent = false;
-            if (lobby.RivalPoolEnabled && lobby.FriendSearchEnabled)
-                lobby.BeginFriendSearch();
-            else if (lobby.LocalSearchEnabled)
-                lobby.BeginLocalSearch();
+            extraModsPage++;
             Refresh();
         }
-        else if (lobby.HasCode)
+        else if (showComparison)
+            GUIUtility.systemCopyBuffer = string.Join("\n", lobby.InviteDifferences());
+        else if (lobby.CanContinueWithoutRivals)
+            lobby.ContinueWithoutRivals();
+        else if (lobby.HasPrivateCode)
         {
             lobby.CancelCode();
             Refresh();
@@ -237,13 +353,8 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     {
         if (lobby.CanCompareInvite)
             showComparison = true;
-        else if (showSearchConsent)
-        {
-            showSearchConsent = false;
-            lobby.BeginLocalSearch();
-        }
         else
-            showSearchConsent = true;
+            QueueAction();
         Refresh();
     }
 
@@ -441,7 +552,11 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         RefreshInput.Invoke(input, null);
     }
 
-    internal static MenuButton CloneButton(MenuButton template, Transform parent, string label, Action action)
+    internal static MenuButton CloneOption(MenuButton template, Transform parent, string label, Action action,
+        float x, float y, float width) => CloneButton(template, parent, label, action, (new Vector2(x, y), width));
+
+    internal static MenuButton CloneButton(MenuButton template, Transform parent, string label, Action action,
+        (Vector2 Location, float Width)? placement = null)
     {
         // Replace the stock UnityEvent before enabling the clone, so it never performs the source button's action.
         var staging = new GameObject("Rivals menu setup", typeof(RectTransform));
@@ -449,6 +564,16 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         staging.transform.SetParent(parent, false);
         var clone = UnityEngine.Object.Instantiate(template, staging.transform, false);
         clone.name = label;
+        if (placement is { } option)
+        {
+            ButtonAutoResize.SetValue(clone, false);
+            ButtonMiddleResize.SetValue(clone, false);
+            ButtonMiddleAlign.SetValue(clone, false);
+            ButtonRtlAdjust.SetValue(clone, false);
+            var bounds = (RectTransform)clone.transform;
+            CentreRow(bounds, option.Location.y, option.Width, 26f);
+            bounds.anchoredPosition = option.Location;
+        }
         if (clone.GetComponentInChildren<TextMeshProUGUI>(true) is { } text && text)
         {
             foreach (var binding in text.GetComponents<Behaviour>().Where(component =>
@@ -458,6 +583,22 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
                 UnityEngine.Object.Destroy(binding);
             }
             text.enableAutoSizing = true;
+            if (placement.HasValue)
+            {
+                var rect = text.rectTransform;
+                rect.SetParent(clone.transform, false);
+                rect.anchorMin = Vector2.zero;
+                rect.anchorMax = Vector2.one;
+                rect.pivot = new Vector2(0.5f, 0.5f);
+                rect.offsetMin = new Vector2(4f, 1f);
+                rect.offsetMax = new Vector2(-4f, -1f);
+                rect.localScale = Vector3.one;
+                text.alignment = TextAlignmentOptions.Center;
+                text.margin = Vector4.zero;
+                text.fontSizeMin = 10f;
+                text.fontSizeMax = 15f;
+                text.raycastTarget = false;
+            }
         }
         BindButton(clone, action);
         SetButton(clone, label);
@@ -470,6 +611,8 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     internal static void BindButton(MenuButton menuButton, Action action)
     {
+        if (menuButton.TryGetComponent<MenuButtonPopUp>(out var popUp))
+            ButtonPopupDisabled.SetValue(popUp, true);
         var button = menuButton.GetComponent<Button>();
         button.onClick = new Button.ButtonClickedEvent();
         button.onClick.AddListener(() => action());
@@ -489,9 +632,9 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
             button.gameObject.SetActive(label is not null);
     }
 
-    private void SetBody(string text)
+    private void SetBody(string text, bool includePopulation = true)
     {
-        if (lobby.PopulationStatus is { } population)
+        if (includePopulation && lobby.PopulationStatus is { } population)
             text = $"{text}\n\n{population}";
         if (body && body.text != text)
             body.text = text;
@@ -510,21 +653,28 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     public void Close()
     {
+        groups?.Close();
         ClosePage(joinPage);
         ClosePage(page);
         joinPage = null;
         paste = null;
         joinHelp = null;
         page = null;
-        showSearchConsent = false;
         showComparison = false;
+        showExtraMods = false;
     }
 
     private void RemoveLobbyEntry()
     {
-        if (lobbyEntry)
-            UnityEngine.Object.Destroy(lobbyEntry.gameObject);
-        lobbyEntry = null;
+        groups?.DetachLobby();
+        if (lobbySection)
+            UnityEngine.Object.Destroy(lobbySection.gameObject);
+        lobbySection = null;
+        stockLobby = null;
+        queueEntry = null;
+        viewModsEntry = null;
+        splitEntry = recruitEntry = null;
+        lobbyStatus = null;
     }
 
     public void Dispose()

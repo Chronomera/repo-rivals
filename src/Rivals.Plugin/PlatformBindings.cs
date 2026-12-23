@@ -13,18 +13,28 @@ internal sealed class PlatformBindings
     private readonly FieldInfo voiceInstance = FindField(ProbeTargets.PlatformFields[1]);
     private readonly MethodInfo expectedVoiceRoom = GameMethods.Resolve(ProbeTargets.VoiceRoomName);
 
+    internal bool TryReadNativeLobby(out Lobby lobby)
+    {
+        lobby = default;
+        if (!SteamClient.IsValid || !SteamLobbyManager.instance ||
+            steamLobby.GetValue(SteamLobbyManager.instance) is not Lobby current || (ulong)current.Id == 0 ||
+            !current.Members.Any(member => member.Id == SteamClient.SteamId))
+            return false;
+        lobby = current;
+        return true;
+    }
+
     // Retain the originating Steam lobby across the PUN-only move. Compare presence and
     // ownership without logging or transmitting a Steam ID or a room name.
     public bool TryReadSteamOrigin(out SteamId lobbyId, out SteamId ownerId)
     {
         lobbyId = default;
         ownerId = default;
-        if (!SteamClient.IsValid || !SteamLobbyManager.instance ||
-            steamLobby.GetValue(SteamLobbyManager.instance) is not Lobby lobby || !lobby.Members.Any(member => member.Id == SteamClient.SteamId))
+        if (!TryReadNativeLobby(out var lobby))
             return false;
 
         lobbyId = lobby.Id;
-        ownerId = lobby.Owner.Id;
+        ownerId = SplitRivalLobby.Current?.CrewOwner(lobby.Id) is { } crewOwner ? (SteamId)crewOwner : lobby.Owner.Id;
         return (ulong)lobbyId != 0 && (ulong)ownerId != 0;
     }
 
@@ -32,11 +42,13 @@ internal sealed class PlatformBindings
     {
         owner = 0;
         members = new();
-        if (!SteamClient.IsValid || !SteamLobbyManager.instance ||
-            steamLobby.GetValue(SteamLobbyManager.instance) is not Lobby lobby || (ulong)lobby.Id == 0)
+        if (!TryReadNativeLobby(out var lobby))
             return false;
-        owner = lobby.Owner.Id;
+        var split = SplitRivalLobby.Current;
+        owner = split?.CrewOwner(lobby.Id) ?? (ulong)lobby.Owner.Id;
         members = lobby.Members.Select(member => (ulong)member.Id).ToHashSet();
+        if (split?.CrewMembers(lobby.Id) is { } crew)
+            members.IntersectWith(crew);
         return owner != 0 && members.Contains(owner) && members.Contains(SteamClient.SteamId);
     }
 

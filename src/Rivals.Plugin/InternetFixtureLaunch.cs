@@ -26,6 +26,9 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     private readonly RivalsLobbyMenu menu;
     private readonly RivalsModLoadout loadout;
     private readonly RivalPoolPopulation? population;
+    internal RivalsMatchmakingPreferences Preferences { get; }
+    internal SplitRivalLobby Split { get; }
+    internal bool CanRouteSplit => canSelectInternet() && !BlocksMovement && !Searching;
     private readonly PlatformBindings platform = new();
     private readonly HashSet<ulong> peers = new();
     private readonly HashSet<ulong> releaseSent = new();
@@ -52,7 +55,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
     private InternetFixtureLaunch(TimeSpan preGameTimeout, TimeSpan queueTimeout, Func<int> chance,
         Func<bool> canSelectInternet, Action selectedInternet, ManualLogSource log, bool localSearchEnabled, bool friendSearchEnabled,
-        RivalsModLoadout loadout, RivalPoolPopulation? population)
+        RivalsModLoadout loadout, RivalPoolPopulation? population, RivalsMatchmakingPreferences preferences)
     {
         this.preGameTimeout = preGameTimeout;
         this.queueTimeout = queueTimeout;
@@ -64,12 +67,14 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         FriendSearchEnabled = friendSearchEnabled;
         this.loadout = loadout;
         this.population = population;
+        Preferences = preferences;
+        Split = new SplitRivalLobby(this, loadout, log);
         menu = new RivalsLobbyMenu(this);
     }
 
     public static InternetFixtureLaunch? Open(TimeSpan preGameTimeout, TimeSpan queueTimeout, Func<int> chance,
         Func<bool> canSelectInternet, Action selectedInternet, ManualLogSource log, bool localSearchEnabled, bool friendSearchEnabled,
-        RivalsModLoadout loadout, RivalPoolPopulation? population)
+        RivalsModLoadout loadout, RivalPoolPopulation? population, RivalsMatchmakingPreferences preferences)
     {
         if (active is not null)
             return null;
@@ -79,7 +84,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             return null;
         }
         var control = new InternetFixtureLaunch(preGameTimeout, queueTimeout, chance,
-            canSelectInternet, selectedInternet, log, localSearchEnabled, friendSearchEnabled, loadout, population);
+            canSelectInternet, selectedInternet, log, localSearchEnabled, friendSearchEnabled, loadout, population, preferences);
         try
         {
             control.harmony.Patch(GameMethods.Resolve(StockMissionBootstrap.StockAdvance),
@@ -91,6 +96,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
                 postfix: new HarmonyMethod(typeof(InternetFixtureLaunch), nameof(WireJoinNavigation)));
             control.harmony.Patch(AccessTools.DeclaredMethod(typeof(MenuPagePopUpTextInput), "ButtonEventConfirm"),
                 prefix: new HarmonyMethod(typeof(InternetFixtureLaunch), nameof(BeforeJoinConfirm)));
+            control.Split.Install(control.harmony);
             SceneManager.activeSceneChanged += control.OnSceneChanged;
             active = control;
             return control;
@@ -103,17 +109,17 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     }
 
     public bool BlocksMovement => armed && !moved;
-    public bool BlocksModeSwitch => BlocksMovement || ((relay is not null || Searching) && !moved);
+    public bool BlocksModeSwitch => BlocksMovement || ((relay is not null || Searching || HasPrivateCode) && !moved);
     public bool NeedsOriginRestored => stopped && BlocksMovement;
     internal bool HasCode => relay is not null;
-    internal bool CanCancelCode => HasCode && invitation is null;
-    internal string? HostedCode => coordinator is not null && !Searching ? code?.ToString() : null;
+    internal bool CanCancelCode => HasPrivateCode && !armed && !moved;
+    internal string? HostedCode => privateRunCode is { } key && key.Host == (ulong)SteamClient.SteamId ? key.ToString() : null;
     internal string Message => HasCode && DateTimeOffset.UtcNow < copiedCodeUntil ? $"{message}\nCode copied." : message;
     public void OriginRestored() => armed = false;
 
     public void Draw(bool activeTransfer, KeyCode hotkey)
     {
-        if (activeTransfer)
+        if (activeTransfer && !Split.Active)
         {
             ClosePanel();
             return;
@@ -122,6 +128,8 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         {
             if (menu.IsOpen)
                 ClosePanel();
+            else if (Split.Active && !Split.Recruiting)
+                menu.OpenGroups();
             else
                 OpenPanel();
             key.Use();
@@ -135,7 +143,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     private static void WireJoinNavigation(MenuPagePopUpTextInput __instance) => active?.menu.WireJoinNavigation(__instance);
     private static bool BeforeJoinConfirm(MenuPagePopUpTextInput __instance) => active?.menu.BeforeJoinConfirm(__instance) ?? true;
 
-    internal void HostCode() => Start(null, "Code ready. Pair in the private lobby or truck staging area.");
+    internal void HostCode() => Start(null, $"Code ready. Waiting for {Preferences.PrivateCrews} private crews.");
 
     internal string? TryJoinCode(string? input)
     {
@@ -157,13 +165,18 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     internal void CancelCode()
     {
         if (CanCancelCode)
-            Stop(null);
+            CancelPrivateRun();
     }
 
     private bool Start(InternetLobbyCode? join, string startedMessage)
     {
-        if (HasCode || Searching)
+        if (Split.Active || HasCode || HasPrivateCode || Searching || RunSearchActive)
             return false;
+        if (!StockMissionBootstrap.InMatchmakingStaging() || PhotonNetwork.CurrentRoom is not { IsOffline: false, IsVisible: false })
+        {
+            message = "Use a join code in a private lobby or at the truck.";
+            return false;
+        }
         if (!canSelectInternet())
         {
             message = "Wait for the prepared pairing to finish or expire before using an internet code.";
@@ -175,13 +188,17 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             return false;
         }
         var local = (ulong)SteamClient.SteamId;
-        var key = join ?? InternetLobbyCode.Create(local);
+        var key = join ?? InternetLobbyCode.Create(local, Preferences.PrivateCrews);
         if (join.HasValue && key.Host == local)
         {
             message = "This code belongs to your Steam account. Paste a code from another player.";
             return false;
         }
-        return ReadModCompatibility() && OpenRelay(key, !join.HasValue, startedMessage);
+        if (!ReadModCompatibility() || !OpenRelay(key, !join.HasValue, startedMessage, waitForPrivateCrews: true))
+            return false;
+        privateRunCode = key;
+        privateRunSlot = NativeOriginSaves.SelectedRunSlot;
+        return true;
     }
 
     private bool ReadModCompatibility(bool refresh = true)
@@ -196,7 +213,8 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         return false;
     }
 
-    private bool OpenRelay(InternetLobbyCode key, bool hosting, string startedMessage, ulong? expectedGuest = null)
+    private bool OpenRelay(InternetLobbyCode key, bool hosting, string startedMessage, ulong? expectedGuest = null,
+        bool waitForPrivateCrews = false)
     {
         try
         {
@@ -211,7 +229,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             armed = false;
             relay = opened;
             code = key;
-            coordinator = hosting ? new InternetLobbyCoordinator(key, compatibility) : null;
+            coordinator = hosting ? new InternetLobbyCoordinator(key, compatibility, waitForPrivateCrews) : null;
             lastState = DateTimeOffset.UtcNow;
             nextReport = default;
             selectedInternet();
@@ -227,6 +245,12 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
     public void Poll(RivalsPlugin plugin, DateTimeOffset now)
     {
+        if (Split.Poll(now))
+        {
+            menu.Refresh();
+            return;
+        }
+        PollPrivateCode(now);
         PollRunSearch(now);
         menu.AttachLobbyEntry(MenuPageLobby.instance);
         menu.Refresh();
@@ -256,6 +280,11 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             }
             while (transport.Read(out var frame))
             {
+                if (coordinator is not null && Split.Active && !Split.Recruiting && !Split.AcceptsCrew(frame.Sender, null))
+                {
+                    transport.Drop(frame.Sender);
+                    continue;
+                }
                 if (!Searching && ReadInviteDiagnostics(transport, key, frame, now))
                     continue;
                 if (coordinator is { } host)
@@ -270,6 +299,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
                         continue;
                     }
                     if (incoming is null ||
+                        (Split.Active && !Split.Recruiting && !Split.AcceptsCrew(frame.Sender, incoming.Origin)) ||
                         (localSearch is { } automatic && (frame.Sender != automatic.ExpectedPeer ||
                             incoming.Origin is not { Seats.Length: 1 } || !AllowsLocalPeer(frame.Sender))) ||
                         (friendSearch is { } friends && (frame.Sender != friends.ExpectedPeer ||
@@ -321,7 +351,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
 
             if (state is { } snapshot)
                 Advance(plugin, snapshot, local, now);
-            if (!stopped && invitation is null && exit.HasValue && now >= exitDeadline)
+            if (!HasPrivateCode && !stopped && invitation is null && exit.HasValue && now >= exitDeadline)
             {
                 exit = null;
                 Stop("The internet lobby did not match in time. Continue your stock run.");
@@ -342,10 +372,13 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         }
         message = snapshot.Status switch
         {
-            InternetLobbyStatus.DifferentRegion => "The two stock lobbies are in different Photon regions.",
-            InternetLobbyStatus.DifferentMission => "The two lobbies have no compatible stock mission.",
-            InternetLobbyStatus.Eligible => "Both private crews are ready. Start your missions within the queue window.",
-            InternetLobbyStatus.Matched or InternetLobbyStatus.Released => "Paired. Waiting for both original missions and saves.",
+            InternetLobbyStatus.DifferentRegion => "The crews are in different Photon regions.",
+            InternetLobbyStatus.DifferentMission => "The crews have no compatible stock mission.",
+            InternetLobbyStatus.Eligible when HasPrivateCode => privateLaunch.HasValue ?
+                $"Waiting for all {PrivateCrewCount} crews to start." : $"All {PrivateCrewCount} crews are here. Start when ready.",
+            InternetLobbyStatus.Eligible => "Both crews are ready. Start your missions within the queue window.",
+            InternetLobbyStatus.Matched or InternetLobbyStatus.Released => "Crews matched. Waiting for the original missions and saves.",
+            _ when HasPrivateCode => $"Waiting for {PrivateCrewCount} private crews.",
             _ => exit.HasValue ? "Waiting for the other crew to start its mission." : "Waiting for both private crews to reach staging."
         };
         if (snapshot.Status is not (InternetLobbyStatus.Matched or InternetLobbyStatus.Released))
@@ -359,6 +392,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         {
             if (origin is not { } lobby || (lobby.Owner == local && !exit.HasValue) ||
                 FixtureInvitation.Parse(snapshot.Plan, compatibility, now) is not { Mission: not null } incoming ||
+                (HasPrivateCode && incoming.Parties.Count != PrivateCrewCount) ||
                 (Searching && incoming.Parties.Any(crew => crew.Members.Count != 1)) ||
                 !PreparedFixtureLaunch.TryOrigin(incoming, out _, out _, out var current) || !ReferenceEquals(current, originRoom))
             {
@@ -368,6 +402,8 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
             sealedPlan = snapshot.Plan;
             invitation = incoming;
         }
+        if (HasPrivateCode && privateLaunch is { } launch)
+            StartPrivateMap(launch);
         if (!StockMissionBootstrap.InGeneratedStockMission())
             return;
         if (ready is null)
@@ -458,29 +494,41 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         return lobby.Valid ? lobby : null;
     }
 
-    private static void ObserveMissionLaunch(bool __0, bool __1, RunManager.ChangeLevelType __2, out (Room Room, TimeSpan Timeout)? __state)
+    private static bool ObserveMissionLaunch(bool __0, bool __1, RunManager.ChangeLevelType __2, out (Room Room, TimeSpan Timeout)? __state)
     {
         __state = null;
         if (__1 && active is { RunSearchActive: true } endingRun)
             endingRun.EndRunSearch();
-        if (active is not { stopped: false, moved: false, invitation: null, exit: null } launch ||
-            (!launch.HasCode && !launch.Searching) ||
-            !PhotonNetwork.IsMasterClient ||
+        if (__1 && active is { HasPrivateCode: true } endingCode)
+            endingCode.CancelPrivateRun();
+        if (active is not { } launch || !PhotonNetwork.IsMasterClient ||
             StockMissionBootstrap.MissionLaunchTimeout(__0, __1, __2, launch.preGameTimeout, launch.queueTimeout) is not { } timeout ||
             PhotonNetwork.CurrentRoom is not { IsOffline: false, IsVisible: false } room)
-            return;
+            return true;
+        if (launch.Split.Routing)
+            return false;
+        if (launch.Split.Recruiting)
+        {
+            launch.Split.Begin();
+            return false;
+        }
+        if (launch.HasPrivateCode)
+            return !launch.WaitForPrivateLaunch(room, __2);
+        if (launch.stopped || launch.moved || launch.invitation is not null || launch.exit is not null ||
+            (!launch.HasCode && !launch.Searching))
+            return true;
         try
         {
             if (launch.friendSearch is { } friends)
             {
                 if (friends.Ticket.Queued)
-                    return;
+                    return true;
                 if (!launch.ValidFriendOrigin(friends) || !LocalLobbyPool.AllowsEncounter(launch.chance(),
                     System.Security.Cryptography.RandomNumberGenerator.GetInt32(100)))
                     launch.Stop("Find rivals skipped. Your stock mission continues.");
                 else
                     __state = (room, timeout);
-                return;
+                return true;
             }
             if (launch.localSearch is { } search)
             {
@@ -488,10 +536,10 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
                     System.Security.Cryptography.RandomNumberGenerator.GetInt32(100)))
                 {
                     launch.Stop("Local search skipped. Your stock mission continues.");
-                    return;
+                    return true;
                 }
                 __state = (room, timeout);
-                return;
+                return true;
             }
             launch.TrackOrigin();
             if (launch.origin is { } origin && ReferenceEquals(launch.originRoom, room) &&
@@ -503,6 +551,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
         {
             launch.Stop("Internet lobby could not verify this mission launch. Continue your stock run.", error);
         }
+        return true;
     }
 
     private static void QueueMissionLaunch((Room Room, TimeSpan Timeout)? __state)
@@ -562,6 +611,7 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     public void Dispose()
     {
         menu.Dispose();
+        Split.Dispose();
         SceneManager.activeSceneChanged -= OnSceneChanged;
         ClearRelay();
         harmony.UnpatchSelf();

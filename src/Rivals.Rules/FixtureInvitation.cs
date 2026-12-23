@@ -100,9 +100,10 @@ public sealed class FixtureInvitation
             }
         }
 
-        if (partyRows.Count != 2 || assignments.Count > 12 || !partyRows.Values.Any(p => p.Owner == creator) ||
+        if (partyRows.Count is < 2 or > 3 || assignments.Count > RivalCrewRoster.Capacity || !partyRows.Values.Any(p => p.Owner == creator) ||
             assignments.Values.Any(team => !partyRows.ContainsKey(team)) ||
-            partyRows.Values.Select(p => p.Run).Distinct().Count() != 2 || partyRows.Values.Select(p => p.Room).Distinct().Count() != 2 ||
+            partyRows.Values.Select(p => p.Run).Distinct().Count() != partyRows.Count ||
+            partyRows.Values.Select(p => p.Room).Distinct().Count() != partyRows.Count ||
             approved.Values.Distinct(StringComparer.Ordinal).Count() != approved.Count)
             return null;
 
@@ -186,7 +187,7 @@ public sealed class FixtureInvitation
         }
 
         var allowed = new HashSet<string> { Parties[0].Members[0].CompatibilityDigest };
-        var offer = PrivateOffer.Create(Encounter, now, Deadline, 2, Approved.Count, allowed, Parties.ToArray()).Offer;
+        var offer = PrivateOffer.Create(Encounter, now, Deadline, Parties.Count, Approved.Count, allowed, Parties.ToArray()).Offer;
         if (offer is null)
             return null;
         foreach (var party in Parties)

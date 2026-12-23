@@ -5,7 +5,7 @@ using System.Text;
 namespace Rivals.Rules;
 
 public readonly record struct RivalPoolOffer(Guid Id, Guid Lease, ulong Steam, string Fingerprint, string Region,
-    int QueueMilliseconds = 0, bool Listening = false, bool Cancel = false)
+    int QueueMilliseconds = 0, bool Listening = false, bool Cancel = false, string? Loadout = null)
 {
     public bool Valid => Lease != Guid.Empty && Lease != Id && Steam != 0 &&
         new DiscoveryOffer(Id, Fingerprint, Region, Fingerprint, 1).Valid &&
@@ -49,7 +49,7 @@ public readonly record struct RivalPoolReply(RivalPoolStatus Status, ulong Peer 
 }
 
 public readonly record struct RivalPoolPopulationRequest(string Fingerprint, Guid Session, bool Publish,
-    string Region = "", Guid OwnOffer = default)
+    string Region = "", Guid OwnOffer = default, string? Loadout = null)
 {
     public bool Valid => new RunSaveStamp(Fingerprint, Fingerprint).Valid && (!Publish || Session != Guid.Empty) &&
         Region is { Length: <= 30 } && Region.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-') &&
@@ -67,19 +67,22 @@ public readonly record struct RivalPoolPopulationRequest(string Fingerprint, Gui
     }
 }
 
-public readonly record struct RivalPoolPopulationCounts(int? Eligible, int Playing)
+public readonly record struct RivalPoolPopulationCounts(int? Eligible, int Playing, string? ExtraMods = null)
 {
-    public string Encode() => FormattableString.Invariant($"1|{Eligible ?? -1}|{Playing}");
+    public string Encode() => FormattableString.Invariant($"1|{Eligible ?? -1}|{Playing}") +
+        (ExtraMods is null ? "" : "|" + ExtraMods);
 
     public static RivalPoolPopulationCounts? Decode(string value)
     {
-        if (value.Split('|') is not ["1", var eligible, var playing] ||
-            !int.TryParse(playing, NumberStyles.None, CultureInfo.InvariantCulture, out var online))
+        var parts = value.Split('|');
+        if (parts is not (["1", _, _] or ["1", _, _, _]) ||
+            !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var online) ||
+            (parts.Length == 4 && RivalPoolLoadouts.Read(parts[3]) is null))
             return null;
-        if (eligible == "-1")
+        if (parts[1] == "-1")
             return new(null, online);
-        return int.TryParse(eligible, NumberStyles.None, CultureInfo.InvariantCulture, out var queued)
-            ? new(queued, online) : null;
+        return int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var queued)
+            ? new(queued, online, queued == 0 && parts.Length == 4 ? parts[3] : null) : null;
     }
 }
 
@@ -105,12 +108,12 @@ public static class RivalPoolHttp
     }
 
     public static Task<RivalPoolReply?> Send(Uri endpoint, RivalPoolOffer offer, CancellationToken cancel) =>
-        Send(endpoint, offer.Encode(), RivalPoolReply.Decode, cancel);
+        Send(endpoint, offer.Encode(), offer.Loadout, RivalPoolReply.Decode, cancel);
 
     public static Task<RivalPoolPopulationCounts?> Population(Uri queueEndpoint, RivalPoolPopulationRequest request, CancellationToken cancel) =>
-        Send(new Uri(queueEndpoint, PopulationRoute), request.Encode(), RivalPoolPopulationCounts.Decode, cancel);
+        Send(new Uri(queueEndpoint, PopulationRoute), request.Encode(), request.Loadout, RivalPoolPopulationCounts.Decode, cancel);
 
-    private static async Task<T?> Send<T>(Uri endpoint, string body, Func<string, T?> decode, CancellationToken cancel) where T : struct
+    private static async Task<T?> Send<T>(Uri endpoint, string body, string? loadout, Func<string, T?> decode, CancellationToken cancel) where T : struct
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
@@ -120,11 +123,14 @@ public static class RivalPoolHttp
             {
                 Content = new StringContent(body, Encoding.UTF8, "text/plain")
             };
+            if (loadout is { Length: <= RivalPoolLoadouts.MaximumLength })
+                request.Headers.TryAddWithoutValidation(RivalPoolLoadouts.Header, loadout);
             using var reply = await Client.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
-            if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentLength > Limit)
+            var limit = loadout is null ? Limit : Limit + RivalPoolLoadouts.MaximumLength;
+            if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentLength > limit)
                 return null;
             using var stream = await reply.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            var value = await Read(stream, deadline.Token).ConfigureAwait(false);
+            var value = await Read(stream, deadline.Token, limit).ConfigureAwait(false);
             return value is null ? null : decode(value);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
@@ -133,11 +139,11 @@ public static class RivalPoolHttp
         }
     }
 
-    public static async Task<string?> Read(Stream stream, CancellationToken cancel)
+    public static async Task<string?> Read(Stream stream, CancellationToken cancel, int limit = Limit)
     {
-        var buffer = new byte[Limit + 1];
+        var buffer = new byte[limit + 1];
         var count = 0;
-        while (count <= Limit)
+        while (count <= limit)
         {
             var read = await stream.ReadAsync(buffer.AsMemory(count), cancel).ConfigureAwait(false);
             if (read == 0)

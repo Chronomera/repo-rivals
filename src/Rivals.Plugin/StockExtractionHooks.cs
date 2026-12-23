@@ -71,9 +71,9 @@ internal sealed class StockExtractionHooks : IDisposable
     public StockExtractionHooks(Func<bool> inMission, IReadOnlyDictionary<Guid, CrewQuota> quotas, Guid localCrew,
         MissionBudget budget, StockTruckBays bays)
     {
-        if (active is not null || quotas.Count != 2 || quotas.Values.Any(quota => !quota.Valid) ||
+        if (active is not null || quotas.Count is < 2 or > 3 || quotas.Values.Any(quota => !quota.Valid) ||
             !quotas.TryGetValue(localCrew, out localQuota))
-            throw new ArgumentException("Two sealed crew quotas are required.");
+            throw new ArgumentException("Each crew needs a sealed quota.");
         this.inMission = inMission;
         this.bays = bays;
         extractions = quotas.Values.Sum(quota => quota.Points) - 1;

@@ -1,11 +1,17 @@
+using System.Text;
 using Rivals.Rules;
 
 namespace Rivals.Plugin;
 
-internal sealed class RivalsLoadoutSnapshot(string fingerprint, LoadedMod[] plugins)
+internal sealed class RivalsLoadoutSnapshot(string fingerprint, LoadedMod[] plugins, Dictionary<string, string> components)
 {
     public string Fingerprint { get; } = fingerprint;
     public LoadedMod[] Plugins { get; } = plugins;
+    internal string? ComparisonLoadout { get; } = RivalPoolLoadouts.Pack(components.Keys);
+
+    internal string[] ExtraLabels(string? extra) => RivalPoolLoadouts.Read(extra) is { } values
+        ? values.Where(components.ContainsKey).Select(key => components[key]).Where(label => label.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(label => label, StringComparer.OrdinalIgnoreCase).ToArray() : [];
 }
 
 internal sealed class RivalsLoadoutInventory
@@ -45,14 +51,27 @@ internal sealed class RivalsLoadoutInventory
         var clientOnlyPaths = normalized.Where(mod => !sharedPaths.Contains(mod.Path))
             .Select(mod => mod.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var loaded = shared.Select(mod => new LoadedMod(mod.Id, mod.Version, Digest(mod.Path))).ToArray();
-        var content = Directory.Exists(patchers)
-            ? InventoryFiles(patchers, "*.dll").Where(path => !IsClientSidePackageFile(patchers, path)).Select(Digest).ToList()
+        var paths = Directory.Exists(patchers)
+            ? InventoryFiles(patchers, "*.dll").Where(path => !IsClientSidePackageFile(patchers, path)).ToList()
             : [];
-        content.AddRange(InventoryFiles(plugins, "*")
+        paths.AddRange(InventoryFiles(plugins, "*")
             .Where(path => !clientOnlyPaths.Contains(path) &&
-                (sharedPaths.Contains(path) || !IsClientSidePackageFile(plugins, path)) && IsModPayload(path))
-            .Select(Digest));
-        return new RivalsLoadoutSnapshot(ModInventory.Fingerprint(loaded, Digest(rules), content), loaded);
+                (sharedPaths.Contains(path) || !IsClientSidePackageFile(plugins, path)) && IsModPayload(path)));
+        var rulesDigest = Digest(rules);
+        var components = new Dictionary<string, string>(StringComparer.Ordinal) { ["R" + rulesDigest] = "" };
+        foreach (var mod in loaded)
+        {
+            using var bytes = new MemoryStream(Encoding.UTF8.GetBytes($"{mod.Id}\0{mod.Version}\0{mod.BinaryDigest}"));
+            components["P" + RunSaveStamp.Digest(bytes)] = mod.Id;
+        }
+        var pluginNames = loaded.GroupBy(mod => mod.BinaryDigest).ToDictionary(group => group.Key,
+            group => string.Join(", ", group.Select(mod => mod.Id).OrderBy(id => id, StringComparer.Ordinal)), StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            var digest = Digest(path);
+            components.TryAdd("F" + digest, pluginNames.TryGetValue(digest, out var title) ? title : Path.GetFileName(path));
+        }
+        return new RivalsLoadoutSnapshot(ModInventory.Fingerprint(loaded, rulesDigest, paths.Select(Digest)), loaded, components);
     }
 
     private bool IsClientSidePackageFile(string root, string path)

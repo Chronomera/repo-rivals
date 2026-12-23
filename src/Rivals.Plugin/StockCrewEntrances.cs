@@ -20,14 +20,15 @@ internal sealed class StockCrewEntrances : IDisposable
     private readonly Guid primaryCrew;
     private readonly IReadOnlyDictionary<Guid, Player> actors;
     private readonly IReadOnlyDictionary<Guid, Guid> crews;
+    private readonly Guid[] rivalCrews;
     private readonly CrewEntranceQuorum quorum;
     private readonly Func<PrivateControlPacket, bool> send;
     private readonly Action<string> fail;
     private readonly Dictionary<Guid, PrivateControlPacket> pendingReady = new();
     private readonly Dictionary<Guid, SpawnPose> spawns = new();
     private PrivateControlPacket? pendingRelease;
-    private StockCrewTruckGeometry? secondary;
-    private RivalOwnershipMarker? rivalTruckMarker;
+    private Dictionary<Guid, StockCrewTruckGeometry>? rivalTrucks;
+    private readonly List<RivalOwnershipMarker> rivalTruckMarkers = new();
     private DateTimeOffset? layoutDeadline;
     private string? failure;
     private string? digest;
@@ -51,17 +52,20 @@ internal sealed class StockCrewEntrances : IDisposable
         this.fail = fail;
         master = actors.Single(pair => pair.Value.ActorNumber == room.MasterClientId).Key;
         primaryCrew = crews[master];
-        if (crews.Values.Distinct().Count() != 2 || !crews.Keys.ToHashSet().SetEquals(actors.Keys))
-            throw new InvalidOperationException("The stock entrance fixture needs two verified crews.");
+        rivalCrews = crews.Values.Where(crew => crew != primaryCrew).Distinct().OrderBy(crew => crew).ToArray();
+        if (rivalCrews.Length is < 1 or > 2 || !crews.Keys.ToHashSet().SetEquals(actors.Keys))
+            throw new InvalidOperationException("The stock entrance fixture needs two or three verified crews.");
+        Bays = new StockTruckBays(rivalCrews.Length);
         quorum = new CrewEntranceQuorum(actors.Keys, master);
     }
 
-    public StockTruckSeal? SecondaryTruck => quorum.Released && failure is null ? secondary?.Seal : null;
+    public IReadOnlyDictionary<Guid, StockTruckSeal>? RivalTrucks => quorum.Released && failure is null
+        ? rivalTrucks?.ToDictionary(pair => pair.Key, pair => pair.Value.Seal) : null;
     public Guid PrimaryCrew => primaryCrew;
     public bool OwnsPrimaryTruck => crews[local] == primaryCrew;
     public string? LayoutDigest => quorum.Released && failure is null ? digest : null;
     public bool SpawnedAtCrewEntrances { get; private set; }
-    internal StockTruckBays Bays { get; } = new(1);
+    internal StockTruckBays Bays { get; }
 
     private bool BoundRoom => PhotonNetwork.CurrentRoom == room && !room.IsOpen && !PhotonNetwork.AutomaticallySyncScene &&
         room.MasterClientId == actors[master].ActorNumber && room.Players.Count == actors.Count && actors.Values.All(player =>
@@ -80,13 +84,14 @@ internal sealed class StockCrewEntrances : IDisposable
         }
         if (local != master)
             yield break;
-        if (Bays.Failure is not null || Bays.Starts.Count != 1)
+        if (Bays.Failure is not null || Bays.Starts.Count != Bays.Count)
             Stop("stock_crew_opening_room_unavailable");
         else
         {
             Physics.SyncTransforms();
-            if (StockCrewTruckGeometry.ConnectionIssue(generator.gameObject.scene, Bays.Starts[0]) is { } issue)
-                Stop($"crew_opening_seam_unverified ({issue})");
+            foreach (var start in Bays.Starts)
+                if (StockCrewTruckGeometry.ConnectionIssue(generator.gameObject.scene, start) is { } issue)
+                    Stop($"crew_opening_seam_unverified ({issue})");
         }
 
         layoutDeadline = DateTimeOffset.UtcNow.AddSeconds(18);
@@ -140,12 +145,12 @@ internal sealed class StockCrewEntrances : IDisposable
         }
         if (StockCrewTruckGeometry.FindSource(generator.gameObject.scene) is not { } source)
             return;
-        if (secondary is null)
+        if (rivalTrucks is null)
             Physics.SyncTransforms();
 
         if (local == master && quorum.Site is null)
         {
-            var opening = ReservedOpening(generator.gameObject.scene, Bays.Starts.Single());
+            var opening = ReservedOpening(generator.gameObject.scene, Bays.Starts.OrderBy(start => start.x).First());
             if (!opening || !opening.Point.TryGetComponent<PhotonView>(out var anchor) || !anchor.IsRoomView ||
                 StockCrewTruckGeometry.Bind(opening) is not { } truck)
                 return;
@@ -156,25 +161,21 @@ internal sealed class StockCrewEntrances : IDisposable
 
         if (quorum.Site is not { } site)
             return;
-        if (secondary is null)
+        if (rivalTrucks is null)
         {
-            var anchor = PhotonView.Find(site.AnchorView);
-            if (!anchor || !anchor.IsRoomView || anchor.gameObject.scene != generator.gameObject.scene || site.InteriorSide != 1 ||
-                anchor.GetComponentInParent<StockRivalStartRoom>() is not { } opening || !opening ||
-                opening.Point.gameObject != anchor.gameObject || !StockTruckBays.IsRivalStart(opening.transform.position))
+            if (ReadRivalTrucks(generator.gameObject.scene, site) is not { } trucks)
                 return;
-            var truck = StockCrewTruckGeometry.Bind(opening);
-            if (truck is null || Mathf.Abs(truck.Portal.y - site.FloorMillimetres / 1000f) > 0.02f ||
-                StockCrewTruckGeometry.ConnectionIssue(generator.gameObject.scene, opening.transform.position) is not null)
-                return;
-            secondary = truck;
+            rivalTrucks = trucks;
             if (!AssignSpawns(source.Screen))
             {
                 Stop("truck_site_geometry_or_spawn_refused");
                 return;
             }
-            rivalTruckMarker = OwnsPrimaryTruck ? secondary.MarkAsRival() :
-                RivalOwnershipMarker.ForTruck(source.Screen.transform.parent, source.Portal, source.Facing);
+            foreach (var (crew, truck) in trucks)
+                if (crew != crews[local])
+                    rivalTruckMarkers.Add(truck.MarkAsRival());
+            if (!OwnsPrimaryTruck)
+                rivalTruckMarkers.Add(RivalOwnershipMarker.ForTruck(source.Screen.transform.parent, source.Portal, source.Facing));
             digest = SiteDigest(site);
         }
         if (!readySent && send(Message(PrivateControlKind.TruckSiteReady, site, digest!)))
@@ -184,6 +185,29 @@ internal sealed class StockCrewEntrances : IDisposable
         ReconcileReceipts();
         if (local == master && quorum.CanRelease && send(Message(PrivateControlKind.TruckSiteReleased, site, digest!)))
             quorum.Release(master, site, digest!);
+    }
+
+    private Dictionary<Guid, StockCrewTruckGeometry>? ReadRivalTrucks(Scene scene, CrewEntranceSite site)
+    {
+        var openings = UnityEngine.Object.FindObjectsByType<StockRivalStartRoom>(FindObjectsSortMode.None)
+            .Where(opening => opening.gameObject.scene == scene && StockTruckBays.IsRivalStart(opening.transform.position))
+            .OrderBy(opening => opening.transform.position.x).ToArray();
+        if (site.InteriorSide != 1 || openings.Length != rivalCrews.Length ||
+            openings.Select(opening => opening.transform.position.x).Distinct().Count() != openings.Length)
+            return null;
+        var trucks = new Dictionary<Guid, StockCrewTruckGeometry>();
+        for (var i = 0; i < openings.Length; i++)
+        {
+            var opening = openings[i];
+            if (!opening.Point.TryGetComponent<PhotonView>(out var anchor) || !anchor.IsRoomView ||
+                anchor.ViewID <= 0 || PhotonView.Find(anchor.ViewID) != anchor ||
+                StockCrewTruckGeometry.Bind(opening) is not { } truck ||
+                StockCrewTruckGeometry.ConnectionIssue(scene, opening.transform.position) is not null ||
+                (i == 0 && (anchor.ViewID != site.AnchorView || Mathf.Abs(truck.Portal.y - site.FloorMillimetres / 1000f) > 0.02f)))
+                return null;
+            trucks.Add(rivalCrews[i], truck);
+        }
+        return trucks;
     }
 
     private void ReconcileReceipts()
@@ -196,9 +220,9 @@ internal sealed class StockCrewEntrances : IDisposable
 
     public bool CanSpawn(LevelGenerator generator)
     {
-        if (!BoundRoom || secondary is null || !quorum.Released || failure is not null ||
+        if (!BoundRoom || rivalTrucks is null || !quorum.Released || failure is not null ||
             StockCrewTruckGeometry.FindSource(generator.gameObject.scene) is not { } source ||
-            !StockCrewTruckGeometry.HasConnectedPath(source.Portal, source.Facing, secondary) ||
+            rivalTrucks.Values.Any(truck => !StockCrewTruckGeometry.HasConnectedPath(source.Portal, source.Facing, truck)) ||
             !GameDirector.instance || !SpawnRosterMatches())
         {
             Stop("crew_entrance_navigation_or_roster_refused");
@@ -234,14 +258,14 @@ internal sealed class StockCrewEntrances : IDisposable
 
     private bool AssignSpawns(TruckScreenText source)
     {
-        if (secondary is null || StockTruckSeal.ReadStockParts(source) is not { } stock)
+        if (rivalTrucks is null || StockTruckSeal.ReadStockParts(source) is not { } stock)
             return false;
-        var waitingCrew = crews.Values.Distinct().Single(crew => crew != primaryCrew);
         var positions = new Dictionary<Guid, IReadOnlyList<SpawnPose>>
         {
-            [primaryCrew] = ReadSpawns(source.transform.parent, stock.Volume),
-            [waitingCrew] = ReadSpawns(secondary.Seal.Screen!.transform.parent, secondary.Seal.InteriorCollider)
+            [primaryCrew] = ReadSpawns(source.transform.parent, stock.Volume)
         };
+        foreach (var (crew, truck) in rivalTrucks)
+            positions.Add(crew, ReadSpawns(truck.Seal.Screen!.transform.parent, truck.Seal.InteriorCollider));
         if (CrewSpawnAssignments.Bind(crews, positions) is not { } assigned)
             return false;
         var occupied = assigned.Values.Select(pose => pose.Position).ToArray();
@@ -369,7 +393,8 @@ internal sealed class StockCrewEntrances : IDisposable
 
     public void Dispose()
     {
-        if (rivalTruckMarker)
-            UnityEngine.Object.Destroy(rivalTruckMarker.gameObject);
+        foreach (var marker in rivalTruckMarkers)
+            if (marker)
+                UnityEngine.Object.Destroy(marker.gameObject);
     }
 }

@@ -777,7 +777,7 @@ internal sealed class StockCrewExtraction
                 dollars is > 0 and <= CrewExtractionPacket.MaximumHaul)
                 values.Add((int)dollars);
         }
-        return CrewExtractionPlan.CanFundBoth(quotas, values);
+        return CrewExtractionPlan.CanFundCrews(quotas, values);
     }
 
     private static bool Contains(BoxCollider collider, Vector3 position)

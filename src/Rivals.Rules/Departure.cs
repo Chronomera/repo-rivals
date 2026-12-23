@@ -49,6 +49,13 @@ public sealed class EncounterRoster
     public IEnumerable<Guid> CrewMembers(Guid crew) => crewByMember.Where(pair => pair.Value == crew).Select(pair => pair.Key).OrderBy(member => member);
     public EncounterRoster RemainingCrew(Guid crew) => new(Id, CrewMembers(crew).Select(member => (member, crew)),
         crewByTruck.Where(pair => pair.Value == crew).Select(pair => (pair.Key, pair.Value)), allowOneCrew: true);
+    public EncounterRoster RemainingAfter(DepartureHandoff plan)
+    {
+        var remaining = crewByMember.Where(pair => !plan.CanDepart(pair.Key)).ToArray();
+        var crews = remaining.Select(pair => pair.Value).ToHashSet();
+        return new EncounterRoster(Id, remaining.Select(pair => (pair.Key, pair.Value)),
+            crewByTruck.Where(pair => crews.Contains(pair.Value)).Select(pair => (pair.Key, pair.Value)), allowOneCrew: true);
+    }
 }
 
 public readonly record struct DepartureKey(Guid Encounter, Guid Truck, Guid Attempt);

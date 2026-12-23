@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0
+
+- Added the native **REPO Rivals** lobby section with **Join Queue**, **Settings**, and **Create Rival Lobby**.
+- The mission HUD shows eligible crews and whether a rival crew is present on your map.
+- Private codes wait for two or three crews at each mission launch. **Continue without rivals** skips the private encounter for that map.
+- **Create Rival Lobby** switches the existing lobby to three crew lists. The host can return to the standard lobby before starting. Players can request a crew swap for the next staging transition after the run starts. Each crew keeps a separate truck, shop, and save.
+- The public queue can show **View mods** when an available crew only lacks mods on your profile and there are no exact matches available.
+
 ## 0.1.47
 
 - Public rivals searches for the rest of the run after you opt in. Truck staging alerts and **Stop run search** remain available.

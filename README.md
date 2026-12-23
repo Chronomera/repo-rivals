@@ -1,6 +1,6 @@
 # R.E.P.O Rivals
 
-Play a R.E.P.O. mission alongside another private crew, with your own truck, quota, and save. The [player guide](package/README.md) covers setup and matchmaking. Version 0.1.47 targets R.E.P.O. v0.5.4, Steam build `26893562`. Live multiplayer still needs playtesting. [Report issues on GitHub](https://github.com/Chronomera/repo-rivals/issues)
+Play a R.E.P.O. mission alongside rival crews, with your own truck, quota, and save. The [player guide](package/README.md) covers setup and matchmaking. Version 1.0.0 targets R.E.P.O. v0.5.4, Steam build `26893562`. [Report issues on GitHub](https://github.com/Chronomera/repo-rivals/issues)
 
 ## Build and stage
 

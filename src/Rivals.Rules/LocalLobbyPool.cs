@@ -91,15 +91,19 @@ public sealed class LocalLobbyPool(string directory, string compatibility)
         Write(Path.Combine(folder, "rivals-invitation.tsv"), DescribePair(first, second, now.AddMinutes(4)));
     }
 
-    internal static IEnumerable<string> DescribePair(LocalLobbyRegistration first, LocalLobbyRegistration second, DateTimeOffset deadline)
+    internal static IEnumerable<string> DescribePair(LocalLobbyRegistration first, LocalLobbyRegistration second, DateTimeOffset deadline) =>
+        DescribeEncounter([first, second], deadline);
+
+    internal static IEnumerable<string> DescribeEncounter(IReadOnlyList<LocalLobbyRegistration> lobbies, DateTimeOffset deadline)
     {
-        var difficulty = (first.Mission.Difficulty + (long)second.Mission.Difficulty + 1) / 2;
+        var first = lobbies[0];
+        var difficulty = (lobbies.Sum(lobby => (long)lobby.Mission.Difficulty) + lobbies.Count - 1) / lobbies.Count;
         var rows = new List<string>
         {
             FormattableString.Invariant($"RIVALS1\t{Guid.NewGuid():N}\t{Guid.NewGuid():N}\t{first.Owner:N}\t{deadline.ToUnixTimeSeconds()}\t{first.Region}"),
             FormattableString.Invariant($"MAP\t{first.Mission.Asset}\t{difficulty}")
         };
-        foreach (var lobby in new[] { first, second })
+        foreach (var lobby in lobbies)
         {
             rows.Add($"PARTY\t{lobby.Party:N}\t{lobby.Run:N}\t{lobby.Origin:N}\t{lobby.Owner:N}\t0");
             rows.AddRange(lobby.Members.OrderBy(pair => pair.Key).Select(pair => $"PEER\t{lobby.Party:N}\t{pair.Key:N}\t{pair.Value}"));

@@ -78,6 +78,9 @@ Check("Rivals compatibility: Thunderstore client-side tags and additional plugin
 Check("Rivals population: regional queue eligibility and cross-region loadout presence", RivalPoolChecks.Population);
 Check("Rivals pool: independent accounts over real HTTP, no peers or Steam required", RivalPoolChecks.Loopback);
 Check("Internet lobby code: authenticated crew rosters, FIFO, both save seals and all-member release", InternetLobbyChecks.BothCrewsArm);
+Check("Rival lobby: private code waits for three full crews", ThreeCrewChecks.PrivateCode);
+Check("Rival lobby: group capacity, persistent roster and deferred swaps", ThreeCrewChecks.GroupSwaps);
+Check("Three crews: separate opening pads, reachable extraction quotas and disjoint loot", ThreeCrewChecks.ThreeCrewExtraction);
 Check("Internet Join feedback: missing, malformed, connecting, unreachable and expired codes", InternetLobbyChecks.JoinFeedback);
 Check("Invite diagnostics: reason-specific feedback and mutual consent for plugin lists", InternetLobbyChecks.InviteDiagnostics);
 Check("Encounter reconnect: reserved identity, one timeout and bounded payout checkpoints", TransferChecks.ReconnectReservation);

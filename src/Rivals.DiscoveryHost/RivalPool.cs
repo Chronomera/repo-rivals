@@ -14,7 +14,8 @@ public sealed class RivalPool
 
     private sealed class Entry(RivalPoolOffer offer, DateTimeOffset seen)
     {
-        public RivalPoolOffer Offer { get; } = offer with { QueueMilliseconds = 0, Listening = false, Cancel = false };
+        public RivalPoolOffer Offer { get; } = offer with { QueueMilliseconds = 0, Listening = false, Cancel = false, Loadout = null };
+        public string? Loadout { get; set; } = offer.Loadout;
         public DateTimeOffset Seen { get; set; } = seen;
         public DateTimeOffset? Deadline { get; set; }
         public DateTimeOffset? Forget { get; set; }
@@ -38,7 +39,7 @@ public sealed class RivalPool
                 entry = new Entry(offer, now);
                 entries.Add(offer.Id, entry);
             }
-            if (entry.Offer != (offer with { QueueMilliseconds = 0, Listening = false, Cancel = false }))
+            if (entry.Offer != (offer with { QueueMilliseconds = 0, Listening = false, Cancel = false, Loadout = null }))
                 return new(RivalPoolStatus.Rejected);
             if (entry.Forget.HasValue)
                 return new(RivalPoolStatus.Ended);
@@ -51,6 +52,7 @@ public sealed class RivalPool
             if (offer.Listening && (entry.Peer is not { } guest || entry.Order >= guest.Order))
                 return new(RivalPoolStatus.Rejected);
             entry.Seen = now;
+            entry.Loadout ??= offer.Loadout;
             entry.Listening |= offer.Listening;
             if (offer.QueueMilliseconds > 0 && entry.Deadline is null)
             {
@@ -92,10 +94,13 @@ public sealed class RivalPool
             if (request.Publish)
                 presence[request.Session] = (request.Fingerprint, now + PresenceLifetime);
             var playing = presence.Count(pair => pair.Key != request.Session && pair.Value.Fingerprint == request.Fingerprint);
-            int? eligible = request.Region.Length == 0 ? null : entries.Values.Count(entry =>
-                entry.Offer.Id != request.OwnOffer && entry.Forget is null && entry.Deadline.HasValue && entry.Peer is null &&
-                entry.Offer.Fingerprint == request.Fingerprint && entry.Offer.Region == request.Region);
-            return new(eligible, playing);
+            if (request.Region.Length == 0)
+                return new(null, playing);
+            var available = entries.Values.Where(entry => entry.Offer.Id != request.OwnOffer &&
+                entry.Forget is null && entry.Peer is null && entry.Offer.Region == request.Region).ToArray();
+            var matching = available.Where(entry => entry.Offer.Fingerprint == request.Fingerprint).ToArray();
+            return new(matching.Count(entry => entry.Deadline.HasValue), playing,
+                matching.Length == 0 ? RivalPoolLoadouts.Extra(request.Loadout, available.Select(entry => entry.Loadout)) : null);
         }
     }
 

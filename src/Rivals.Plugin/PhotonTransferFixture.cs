@@ -47,8 +47,7 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
     private bool publishedScene;
     private bool publishedTruck;
     private string? layout;
-    private PhotonTruckDeparture? truckDeparture;
-    private PhotonTruckDeparture? secondTruckDeparture;
+    private readonly List<PhotonTruckDeparture> truckDepartures = new();
     private CrewSettlement? returningSettlement;
     private CrewLoadoutChanges? returningLoadout;
     private StockOriginContinuation? continuation;
@@ -120,6 +119,10 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
     public bool ReturnVerified => flow.ReturnVerified;
     public bool ReturnedToStock => continuation?.Completed == true;
     internal bool OwnCrewLost => returningSettlement is { CrewLost: true };
+    internal bool RivalsOnMap => mission is { InMission: true } && PhotonNetwork.CurrentRoom is { } room &&
+        PhotonRoomContract.Matches(room, transfer.EncounterRoom, Region) &&
+        room.Players.Values.Any(player => !player.IsInactive && player.UserId is { } identity &&
+            encounterIds.TryGetValue(identity, out var member) && transfer.AreRivals(fence.LocalMember, member));
     public string? Failure => flow.Failure ?? missionFailure;
     public bool AtMasterService => !PhotonNetwork.OfflineMode && PhotonNetwork.CurrentRoom is null &&
         PhotonNetwork.NetworkClientState == ClientState.ConnectedToMasterServer;
@@ -263,7 +266,7 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
                 ReserveReconnectSeats(room, playingActors);
             life?.Tick(now);
             AdvanceCrewLoss(view);
-            foreach (var truck in new[] { truckDeparture, secondTruckDeparture }.OfType<PhotonTruckDeparture>().OrderBy(truck => truck.Crew))
+            foreach (var truck in truckDepartures.OrderBy(truck => truck.Crew))
             {
                 if (acceptedLoss is null && !CrewLossPending &&
                     view.Master == fence.LocalMember && extraction?.Ready(truck.Crew) == true &&
@@ -311,10 +314,10 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
 
     private bool BindGeneratedTruck(Room room, Guid master)
     {
-        if (truckDeparture is not null)
+        if (truckDepartures.Count > 0)
             return layout is not null;
         var expected = transfer.EncounterRoom;
-        if (mission is null || mission.SecondaryTruck is not { } secondary || transfer.OriginOf(master) is not { } owningRun ||
+        if (mission is null || mission.RivalTrucks is not { } rivals || transfer.OriginOf(master) is not { } owningRun ||
             mission.PrimaryCrew != owningRun.Party ||
             PhotonRoomContract.VerifyRoster(room, expected, Region, encounterIds) is not { } actors ||
             mission.Avatars(actors) is not { } avatars || mission.Layout(avatars) is not { } digest ||
@@ -333,8 +336,9 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         }
         var members = actors.Keys.Select(member => (Member: member, Crew: transfer.OriginOf(member)!.Value.Party)).ToArray();
         var crewsFromMembers = members.Select(member => member.Crew).Distinct().ToArray();
-        var other = crewsFromMembers.Single(crew => crew != owningRun.Party);
-        var seals = new Dictionary<Guid, StockTruckSeal> { [owningRun.Party] = primary, [other] = secondary };
+        var seals = new Dictionary<Guid, StockTruckSeal>(rivals) { [owningRun.Party] = primary };
+        if (!seals.Keys.ToHashSet().SetEquals(crewsFromMembers))
+            return false;
         if (!loadouts.Bind(owningRun.Party, avatars, seals) || loadouts.LayoutDigest is not { } gearLayout)
             return false;
         var crewByMember = members.ToDictionary(member => member.Member, member => member.Crew);
@@ -345,21 +349,19 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         var trucks = crewsFromMembers.Select(crew => (Truck: AssignedTruck(crew), Crew: crew));
         var roster = new EncounterRoster(expected.Encounter, members, trucks);
         var authority = new DepartureAuthority(roster);
-        truckDeparture = BindStockTruck(roster, authority, AssignedTruck(owningRun.Party), primary, avatars);
-        if (truckDeparture is null)
-            return false;
-        secondTruckDeparture = BindStockTruck(roster, authority, AssignedTruck(other), secondary, avatars);
-        if (secondTruckDeparture is null)
+        foreach (var (crew, seal) in seals)
         {
-            truckDeparture.Dispose();
-            truckDeparture = null;
-            return false;
+            if (BindStockTruck(roster, authority, AssignedTruck(crew), seal, avatars) is not { } truck)
+            {
+                ClearTruckDepartures();
+                return false;
+            }
+            truckDepartures.Add(truck);
         }
         extraction = crewExtraction;
         lifeAvatars = avatars;
         life = StockCrewLife.Bind(expected, room, owningRun.Party, seals, avatars, crewByMember, crewExtraction,
-            crew => new[] { truckDeparture, secondTruckDeparture }.OfType<PhotonTruckDeparture>()
-                .Any(truck => truck.Crew == crew && truck.Closing), InvalidateSurrenderOnRevive);
+            crew => truckDepartures.Any(truck => truck.Crew == crew && truck.Closing), InvalidateSurrenderOnRevive);
         if (life is null)
         {
             startupFailure = "stock_truck_healers_missing";
@@ -535,7 +537,7 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
             VerifiedStockTruckTransition is not null || world?.Settling == true ||
             !avatars.Keys.ToHashSet().SetEquals(view.Members))
             return;
-        var trucks = new[] { truckDeparture, secondTruckDeparture }.OfType<PhotonTruckDeparture>().ToArray();
+        var trucks = truckDepartures.ToArray();
         if (trucks.Length == 0 || trucks.Any(truck => truck.Closing))
             return;
 
@@ -585,7 +587,8 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         return PhotonTruckDeparture.Bind(transfer.EncounterRoom, room, actors, fence.LocalMember, roster, authority, truck, seal, avatars, log);
     }
 
-    public Departure? VerifiedStockTruckTransition => lossDeparture ?? truckDeparture?.VerifiedTransition ?? secondTruckDeparture?.VerifiedTransition;
+    public Departure? VerifiedStockTruckTransition => lossDeparture ??
+        truckDepartures.Select(truck => truck.VerifiedTransition).FirstOrDefault(departure => departure is not null);
     public CrewSettlement? SettlementFor(Departure departure)
     {
         var member = departure.TravelRoster.FirstOrDefault();
@@ -612,11 +615,11 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
             return;
         if (Failure is { } error)
         {
-            truckDeparture?.Stop(error);
-            secondTruckDeparture?.Stop(error);
+            foreach (var truck in truckDepartures)
+                truck.Stop(error);
         }
-        truckDeparture?.Tick(seconds, DateTimeOffset.UtcNow);
-        secondTruckDeparture?.Tick(seconds, DateTimeOffset.UtcNow);
+        foreach (var truck in truckDepartures)
+            truck.Tick(seconds, DateTimeOffset.UtcNow);
         if (missionQuorum.Released && Failure is null)
             loadouts.Observe();
     }
@@ -629,8 +632,7 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         var departures = wave.ToArray();
         var lossStaged = departures.Length == 1 && lossDeparture is not null && ReferenceEquals(departureAuthority, authority) &&
             ReferenceEquals(lossDeparture, departures[0]);
-        if (Failure is not null || (!lossStaged && truckDeparture?.CanStage(authority, departures) != true &&
-            secondTruckDeparture?.CanStage(authority, departures) != true) ||
+        if (Failure is not null || (!lossStaged && !truckDepartures.Any(truck => truck.CanStage(authority, departures))) ||
             Observe(transfer.EncounterRoom) is not { Open: false } room)
             return null;
 
@@ -690,13 +692,13 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
             view.Members.Any(plan.CanDepart) || (plan.Successor != plan.FormerMaster && !continuityVerified) ||
             mission is not { } inProgress || extraction is not { } scoring || PhotonNetwork.CurrentRoom is not { } room ||
             PhotonRoomContract.ReadPresent(room, transfer.EncounterRoom, Region, encounterIds) is not { } actors ||
-            !actors.Keys.ToHashSet().SetEquals(roster.CrewMembers(roster.CrewOf(fence.LocalMember))) ||
+            !actors.Keys.ToHashSet().SetEquals(view.Members) || !plan.MatchesSurvivors(actors.Keys) ||
             inProgress.Avatars(actors) is not { } avatars || inProgress.Layout(avatars) is not { } stockLayout)
             return;
 
-        var remaining = roster.RemainingCrew(roster.CrewOf(fence.LocalMember));
-        var ownedTruck = new[] { truckDeparture, secondTruckDeparture }.OfType<PhotonTruckDeparture>()
-            .Single(truck => truck.Crew == roster.CrewOf(fence.LocalMember));
+        var remaining = roster.RemainingAfter(plan);
+        var survivingTrucks = truckDepartures.Where(truck => remaining.OwnerOf(truck.Truck) == truck.Crew)
+            .Select(truck => (truck.Truck, truck.Seal)).ToArray();
         if (!transfer.ObserveSeparatedCrew(fence.LocalMember, plan, view.Master, view.Members))
             return;
         var epoch = prior.Epoch;
@@ -710,19 +712,18 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
             }
         }
 
-        var id = ownedTruck.Truck;
-        var seal = ownedTruck.Seal;
-        foreach (var exited in new[] { truckDeparture, secondTruckDeparture }.OfType<PhotonTruckDeparture>().Where(truck => truck != ownedTruck))
+        foreach (var exited in truckDepartures.Where(truck => remaining.OwnerOf(truck.Truck) == Guid.Empty))
             life?.Retire(exited.Crew);
-        truckDeparture?.Dispose();
-        secondTruckDeparture?.Dispose();
-        secondTruckDeparture = null;
+        ClearTruckDepartures();
         var authority = new DepartureAuthority(remaining, epoch);
-        truckDeparture = BindStockTruck(remaining, authority, id, seal, avatars);
-        if (truckDeparture is null)
+        foreach (var (id, seal) in survivingTrucks)
         {
-            missionFailure = "remaining_crew_truck_refused";
-            return;
+            if (BindStockTruck(remaining, authority, id, seal, avatars) is not { } truck)
+            {
+                missionFailure = "remaining_crew_truck_refused";
+                return;
+            }
+            truckDepartures.Add(truck);
         }
         departureAuthority = authority;
         lifeAvatars = avatars;
@@ -851,8 +852,8 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         {
             if (Failure is null && missionQuorum.Released && !flow.MissionRecovery)
             {
-                truckDeparture?.Receive(photonEvent, DateTimeOffset.UtcNow);
-                secondTruckDeparture?.Receive(photonEvent, DateTimeOffset.UtcNow);
+                foreach (var truck in truckDepartures)
+                    truck.Receive(photonEvent, DateTimeOffset.UtcNow);
             }
             return;
         }
@@ -999,13 +1000,17 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         world = null;
         life?.Dispose();
         life = null;
-        truckDeparture?.Dispose();
-        truckDeparture = null;
-        secondTruckDeparture?.Dispose();
-        secondTruckDeparture = null;
+        ClearTruckDepartures();
         mission?.Dispose();
         mission = null;
         extraction = null;
+    }
+
+    private void ClearTruckDepartures()
+    {
+        foreach (var truck in truckDepartures)
+            truck.Dispose();
+        truckDepartures.Clear();
     }
 
     private void ResetSurrender()
