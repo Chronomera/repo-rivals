@@ -8,6 +8,18 @@ Two crews can loot the same building in separate R.E.P.O. runs. Each crew brings
 2. Everyone playing needs **Rivals and the same other mods and versions**. Launch with **Modded**.
 3. Each crew makes **its own private lobby**. Open **Rivals multiplayer** in that lobby, or press **F7**.
 
+## Hotkeys
+
+With the game closed, edit `[Hotkeys]` in your profile's `BepInEx/config/repo.rivals.cfg`.
+
+| Setting | Default | Action |
+| --- | --- | --- |
+| `Multiplayer` | `F7` | Open Rivals multiplayer |
+| `SoloDebug` | `F8` | Open solo debug when enabled |
+| `SurrenderVote` | `F9` | Open the surrender vote when eligible |
+
+Use Unity key names such as `F10` or `Home`. Set a shortcut to `None` to disable it.
+
 ## Find another crew
 
 | Who you want to meet | What to choose |

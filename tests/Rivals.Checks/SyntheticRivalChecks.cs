@@ -255,6 +255,19 @@ internal static class SyntheticRivalChecks
             Uses(Mod("RivalsPlugin", "DrawTestMode"), "get_DebugMenuEnabled") && Uses(Mod("RivalsPlugin", "ApplyTestMode"), "Allows") &&
             Uses(Mod("RivalsPlugin", "OnGUI"), "internetLobby"),
             "The explicit setting must default off and gate debug UI and activation independently from the F7 panel.");
+        var hotkeys = Mod("RivalsHotkeys", ".ctor");
+        var configNames = hotkeys.Body.Instructions.Where(instruction => instruction.OpCode == OpCodes.Ldstr)
+            .Select(instruction => (string)instruction.Operand).ToArray();
+        var keyBindings = hotkeys.Body.Instructions.Select(instruction => instruction.Operand).OfType<GenericInstanceMethod>()
+            .Count(call => call.Name == "Bind" && call.GenericArguments.Single().FullName == "UnityEngine.KeyCode");
+        var draw = Mod("RivalsPlugin", "OnGUI");
+        Need(Uses(awake, "Config") || Uses(awake, "get_Config"),
+            "Hotkeys must use the plugin's BepInEx profile settings.");
+        Need(keyBindings == 3 && new[] { "Hotkeys", "Multiplayer", "SoloDebug", "SurrenderVote" }.All(configNames.Contains) &&
+            Uses(draw, "get_Multiplayer") && Uses(draw, "get_SoloDebug") && Uses(draw, "get_SurrenderVote") &&
+            Uses(Mod("RivalsPlugin", "DrawTestMode"), "Released") && Uses(Mod("InternetFixtureLaunch", "Draw"), "Released") &&
+            Uses(Mod("SyntheticRivalTest", "Draw"), "Released") && Uses(Mod("CrewSurrenderMenu", "Draw"), "Released"),
+            "Each configured hotkey must reach its normal menu and mode selection.");
         var menu = game.MainModule.GetType("MenuManager");
         var stockSelect = game.MainModule.GetType("MenuButton").Methods.Single(method => method.Name == "OnSelect");
         Need(menu.Methods.Any(method => method.Name == "PageOpenOnTop") && menu.Methods.Any(method => method.Name == "PagePopUpTextInput") &&

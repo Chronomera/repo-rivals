@@ -29,7 +29,7 @@ internal sealed class CrewSurrenderMenu(Action toggleVote)
     private TextMeshProUGUI? body;
     private State? current;
 
-    public void Draw(State? state)
+    public void Draw(State? state, KeyCode hotkey = KeyCode.None)
     {
         current = state;
         if (state is null)
@@ -41,7 +41,7 @@ internal sealed class CrewSurrenderMenu(Action toggleVote)
             return;
         }
         AttachEscapeEntry();
-        if (Event.current is { type: EventType.KeyUp, keyCode: KeyCode.F9 } key)
+        if (RivalsHotkeys.Released(hotkey) is { } key)
         {
             if (RivalsLobbyMenu.IsOpenPage(dialog))
                 Close();

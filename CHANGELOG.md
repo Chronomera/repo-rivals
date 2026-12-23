@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.46
+
+- Added configurable multiplayer, solo debug, and surrender vote shortcuts under `[Hotkeys]`. The defaults are F7, F8, and F9.
+
 ## 0.1.45
 
 - Opt into public matchmaking for the entire run and see a **Rival crew ready** alert in truck staging.

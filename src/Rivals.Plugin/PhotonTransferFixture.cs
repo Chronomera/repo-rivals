@@ -385,7 +385,7 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         return RunSaveStamp.Digest(bytes);
     }
 
-    public void DrawSurrenderMenu()
+    public void DrawSurrenderMenu(KeyCode hotkey)
     {
         if (LocalSurrenderVote() is not { } current)
         {
@@ -395,7 +395,7 @@ internal sealed partial class PhotonTransferFixture : IPrivateRoomPort, IConnect
         var vote = current.Vote;
         var voted = pendingBallot is { } pending && pending.Action == vote.Id ? pending.VoteYes : vote.VoteOf(fence.LocalMember).Yes;
         surrenderMenu.Draw(new CrewSurrenderMenu.State(vote.Yes, vote.Members, vote.Needed, voted,
-            vote.MillisecondsRemaining(PhotonNetwork.ServerTimestamp)));
+            vote.MillisecondsRemaining(PhotonNetwork.ServerTimestamp)), hotkey);
     }
 
     private (Guid Crew, CrewSurrenderVote Vote)? LocalSurrenderVote()

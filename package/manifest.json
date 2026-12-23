@@ -1,6 +1,6 @@
 {
   "name": "Rivals",
-  "version_number": "0.1.45",
+  "version_number": "0.1.46",
   "website_url": "https://github.com/Chronomera/repo-rivals",
   "description": "Loot the same map as another crew while keeping your own truck, quota, and save. Find rivals through public matchmaking, Steam friends, or a private code.",
   "dependencies": ["BepInEx-BepInExPack-5.4.2305"]

@@ -111,14 +111,14 @@ internal sealed partial class InternetFixtureLaunch : IDisposable
     internal string Message => HasCode && DateTimeOffset.UtcNow < copiedCodeUntil ? $"{message}\nCode copied." : message;
     public void OriginRestored() => armed = false;
 
-    public void Draw(bool activeTransfer)
+    public void Draw(bool activeTransfer, KeyCode hotkey)
     {
         if (activeTransfer)
         {
             ClosePanel();
             return;
         }
-        if (Event.current is { type: EventType.KeyUp, keyCode: KeyCode.F7 } key)
+        if (RivalsHotkeys.Released(hotkey) is { } key)
         {
             if (menu.IsOpen)
                 ClosePanel();

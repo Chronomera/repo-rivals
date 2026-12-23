@@ -469,12 +469,12 @@ internal sealed class SyntheticRivalTest : IDisposable
             $"room target with routes and pads {GrowthTarget} | add rival enemies {settings.Current.AddEnemies}.");
     }
 
-    public void Draw()
+    public void Draw(KeyCode hotkey)
     {
         ReleaseEditorControls();
         if (!CanEdit)
             return;
-        if (Event.current is { type: EventType.KeyUp, keyCode: KeyCode.F8 } key)
+        if (RivalsHotkeys.Released(hotkey) is { } key)
         {
             if (editing)
             {
@@ -488,10 +488,10 @@ internal sealed class SyntheticRivalTest : IDisposable
         }
         if (editing)
         {
-            DrawEditor();
+            DrawEditor(hotkey);
             return;
         }
-        if (GUI.Button(new Rect(12, 12, 154, 26), "Rivals debug (F8)"))
+        if (GUI.Button(new Rect(12, 12, 154, 26), RivalsHotkeys.Caption("Rivals debug", hotkey)))
             OpenEditor();
         if (!visible || !reported || LevelGenerator.Instance != reported || !StockMissionBootstrap.InGeneratedStockMission())
             return;
@@ -525,7 +525,7 @@ internal sealed class SyntheticRivalTest : IDisposable
         editorInput.Open();
     }
 
-    private void DrawEditor()
+    private void DrawEditor(KeyCode hotkey)
     {
         var previousMouseControl = GUIUtility.hotControl;
         var width = Mathf.Min(560, Screen.width - 24);
@@ -571,7 +571,7 @@ internal sealed class SyntheticRivalTest : IDisposable
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("Apply to next mission"))
             ApplyEdits();
-        var close = GUILayout.Button("Close (F8)");
+        var close = GUILayout.Button(RivalsHotkeys.Caption("Close", hotkey));
         GUILayout.EndHorizontal();
         GUILayout.EndArea();
         if (GUIUtility.hotControl != previousMouseControl)
