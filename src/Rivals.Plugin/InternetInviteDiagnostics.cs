@@ -103,7 +103,7 @@ internal sealed partial class InternetFixtureLaunch
         {
             var differences = InviteModList.Differences(own.Plugins, list.Plugins);
             sender.Differences = differences.Length > 0 ? differences : [
-                own.Fingerprint == sender.Compatibility.Fingerprint ? "The full mod fingerprints match."
+                own.Fingerprint == sender.Compatibility.Fingerprint ? "The shared mod loadouts match."
                     : "Loaded plugins match. Check other installed DLLs and asset bundles."
             ];
         }

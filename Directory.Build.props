@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.1.46</Version>
+    <Version>0.1.47</Version>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
 </Project>

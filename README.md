@@ -1,6 +1,6 @@
 # R.E.P.O Rivals
 
-Play a R.E.P.O. mission alongside another private crew, with your own truck, quota, and save. The [player guide](package/README.md) covers setup and matchmaking. Version 0.1.41 targets R.E.P.O. v0.5.4, Steam build `26893562`. Live multiplayer still needs playtesting. [Report issues on GitHub](https://github.com/Chronomera/repo-rivals/issues)
+Play a R.E.P.O. mission alongside another private crew, with your own truck, quota, and save. The [player guide](package/README.md) covers setup and matchmaking. Version 0.1.47 targets R.E.P.O. v0.5.4, Steam build `26893562`. Live multiplayer still needs playtesting. [Report issues on GitHub](https://github.com/Chronomera/repo-rivals/issues)
 
 ## Build and stage
 
@@ -11,6 +11,8 @@ From PowerShell 7 with the .NET 11 SDK:
 ```
 
 After the first download, `./tools/Build.ps1` uses the pinned local archive. Steam library discovery is automatic. For a machine-local override, pass `-GameDirectory 'D:\SteamLibrary\steamapps\common\REPO'` or set `REPO_GAME_DIR`. The script checks the installed game hash, builds the plugin and rules assembly, verifies the stock hook signatures, runs deterministic checks and inspects the resulting ZIP. Outputs are staged under `artifacts/`.
+
+Run `./tools/Refresh-ClientSidePackages.ps1` before preparing a release to refresh Rivals' copy of the Thunderstore R.E.P.O. category list. Rivals uses that embedded snapshot whenever it checks a loadout.
 
 Builds include the verified shared HTTPS pool by default. Operators can override its bare HTTPS origin with `-RivalsPublicPoolOrigin`. Hosted coordinator source and its peer-free checks are in `src/Rivals.PublicPool`. Run the Worker checks with `node src/Rivals.PublicPool/scripts/check.mjs`.
 

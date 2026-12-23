@@ -74,6 +74,7 @@ Check("Steam friends: opt-in presence, launch order, reciprocal reservations and
 Check("Steam friends: exact relay peers, private key and original transfer fences", FriendDiscoveryChecks.PrivateBootstrap);
 Check("Rivals pool: parallel FIFO, compatibility, leases, cancellation and bounded expiry", RivalPoolChecks.Reservations);
 Check("Rivals pool: same loaded mod inventory and default endpoint for blank configs", RivalPoolChecks.CompatibleMods);
+Check("Rivals compatibility: Thunderstore client-side tags and additional plugin exclusions", RivalPoolChecks.ClientSideMods);
 Check("Rivals population: regional queue eligibility and cross-region loadout presence", RivalPoolChecks.Population);
 Check("Rivals pool: independent accounts over real HTTP, no peers or Steam required", RivalPoolChecks.Loopback);
 Check("Internet lobby code: authenticated crew rosters, FIFO, both save seals and all-member release", InternetLobbyChecks.BothCrewsArm);
@@ -128,7 +129,7 @@ if (args.Length >= 2)
     Check("Rivals pool: reserved peer admission isolated from stock Steam and Photon lobby operations", () => RivalPoolChecks.PinnedBoundary(args[1]));
     Check("M1 staging: pinned first start, truck launch, shop transition and initial stock save", () => InternetLobbyChecks.PinnedMissionLaunch(args[0], args[1]));
     Check("Synthetic rivals: pinned bay reservations, stock curve fields and local quota binding", () => SyntheticRivalChecks.NativeBindings(args[0], args[1]));
-    Check("Synthetic rivals: F8 native cursor, input and teardown bindings", () => SyntheticRivalChecks.EditorInputBindings(args[0], args[1]));
+    Check("Synthetic rivals: native menus, cursor, input and teardown bindings", () => SyntheticRivalChecks.EditorInputBindings(args[0], args[1]));
     Check("Live and solo extraction: rival warning and native enemy patrol, pursuit and spawn bindings", () => SyntheticRivalChecks.ExtractorPresentationAndEnemies(args[0], args[1]));
     Check("Rival extractor warning keeps its installed button-side orientation as the camera moves", () => EntranceChecks.MarkerFacing(args[1]));
     Check("Test modes: stock scene gates, panel teardown and separate internet consent", () => SyntheticRivalChecks.ModeBindings(args[0], args[1]));

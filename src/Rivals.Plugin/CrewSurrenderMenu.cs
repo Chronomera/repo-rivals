@@ -17,8 +17,6 @@ internal sealed class CrewSurrenderMenu(Action toggleVote)
     }
 
     private static readonly FieldInfo Quit = AccessTools.DeclaredField(typeof(MenuPageEsc), "quitButton");
-    private static readonly FieldInfo Header = AccessTools.DeclaredField(typeof(MenuPage), "menuHeader");
-    private static readonly FieldInfo HeaderName = AccessTools.DeclaredField(typeof(MenuPage), "menuHeaderName");
     private static readonly FieldInfo First = AccessTools.DeclaredField(typeof(MenuPageTwoOptions), "option1Button");
     private static readonly FieldInfo Second = AccessTools.DeclaredField(typeof(MenuPageTwoOptions), "option2Button");
     private static readonly FieldInfo Body = AccessTools.DeclaredField(typeof(MenuPageTwoOptions), "bodyTextMesh");
@@ -79,9 +77,8 @@ internal sealed class CrewSurrenderMenu(Action toggleVote)
             Close();
             return;
         }
-        HeaderName.SetValue(dialog, "Crew surrender");
-        if (Header.GetValue(dialog) is TextMeshProUGUI title && title)
-            title.text = "Crew surrender";
+        RivalsLobbyMenu.SetTitle(dialog, "Crew surrender");
+        RivalsLobbyMenu.LayoutOptions(dialog, content, (RectTransform)vote.transform.parent, 372f);
         Back.SetValue(options, null);
         voteButton = vote;
         body = content;

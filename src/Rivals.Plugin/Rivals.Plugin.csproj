@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="RivalsPublicPoolOrigin" Value="$(RivalsPublicPoolOrigin)" />
+    <EmbeddedResource Include="ClientSidePackages.txt" LogicalName="Rivals.ClientSidePackages.txt" />
     <ProjectReference Include="../Rivals.Rules/Rivals.Rules.csproj" />
     <Reference Include="BepInEx" HintPath="$(RepoLoaderCore)/BepInEx.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(RepoLoaderCore)/0Harmony.dll" Private="false" />

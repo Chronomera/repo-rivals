@@ -5,13 +5,7 @@ using Rivals.Rules;
 
 namespace Rivals.Plugin;
 
-internal sealed class RivalsLoadoutSnapshot(string fingerprint, LoadedMod[] plugins)
-{
-    public string Fingerprint { get; } = fingerprint;
-    public LoadedMod[] Plugins { get; } = plugins;
-}
-
-internal sealed class RivalsModLoadout(ManualLogSource log)
+internal sealed class RivalsModLoadout(ManualLogSource log, RivalsLoadoutInventory inventory)
 {
     private Task<RivalsLoadoutSnapshot?>? reading;
 
@@ -31,8 +25,7 @@ internal sealed class RivalsModLoadout(ManualLogSource log)
                 (info.Metadata.GUID, Version: info.Metadata.Version.ToString(), info.Location)).ToArray();
             var patchers = Path.Combine(Paths.BepInExRootPath, "patchers");
             var plugins = Paths.PluginPath;
-            var rules = typeof(ModInventory).Assembly.Location;
-            return Task.Run(() => Fingerprint(mods, patchers, plugins, rules));
+            return Task.Run(() => ReadInventory(mods, patchers, plugins));
         }
         catch (Exception error)
         {
@@ -41,25 +34,11 @@ internal sealed class RivalsModLoadout(ManualLogSource log)
         }
     }
 
-    private RivalsLoadoutSnapshot? Fingerprint((string Id, string Version, string Path)[] mods, string patchers, string plugins, string rules)
+    private RivalsLoadoutSnapshot? ReadInventory((string Id, string Version, string Path)[] mods, string patchers, string plugins)
     {
         try
         {
-            var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string Digest(string path)
-            {
-                if (!files.TryGetValue(path, out var value))
-                {
-                    using var stream = File.OpenRead(path);
-                    files[path] = value = RunSaveStamp.Digest(stream);
-                }
-                return value;
-            }
-
-            var loaded = mods.Select(mod => new LoadedMod(mod.Id, mod.Version, Digest(mod.Path))).ToArray();
-            var content = Directory.Exists(patchers) ? InventoryFiles(patchers, "*.dll").Select(Digest).ToList() : [];
-            content.AddRange(InventoryFiles(plugins, "*").Where(IsModPayload).Select(Digest));
-            return new RivalsLoadoutSnapshot(ModInventory.Fingerprint(loaded, Digest(rules), content), loaded);
+            return inventory.Fingerprint(mods, patchers, plugins, typeof(ModInventory).Assembly.Location);
         }
         catch (Exception error)
         {
@@ -69,22 +48,4 @@ internal sealed class RivalsModLoadout(ManualLogSource log)
     }
 
     private void Warn(Exception error) => log.LogWarning($"Rivals mod inventory could not be read ({error.GetType().Name}).");
-
-    private static IEnumerable<string> InventoryFiles(string path, string pattern) =>
-        Directory.EnumerateFiles(path, pattern, new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint
-        });
-
-    private static bool IsModPayload(string path)
-    {
-        if (string.Equals(Path.GetExtension(path), ".dll", StringComparison.OrdinalIgnoreCase))
-            return true;
-        using var stream = File.OpenRead(path);
-        Span<byte> header = stackalloc byte[9];
-        var read = stream.Read(header);
-        var magic = header[..read];
-        return magic.StartsWith("UnityFS\0"u8) || magic.StartsWith("UnityRaw\0"u8) || magic.StartsWith("UnityWeb\0"u8);
-    }
 }

@@ -18,6 +18,4 @@ internal sealed class RivalsHotkeys(ConfigFile config)
 
     internal static Event? Released(KeyCode hotkey) =>
         hotkey != KeyCode.None && Event.current is { type: EventType.KeyUp } key && key.keyCode == hotkey ? key : null;
-
-    internal static string Caption(string label, KeyCode hotkey) => hotkey == KeyCode.None ? label : $"{label} ({hotkey})";
 }

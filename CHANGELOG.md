@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.47
+
+- Public rivals searches for the rest of the run after you opt in. Truck staging alerts and **Stop run search** remain available.
+- Matchmaking, private invites and population counts skip packages tagged **Client-side** without **Server-side** in the bundled Thunderstore catalog. The profile config accepts additional client-only plugin IDs.
+- Rivals uses stock menus for multiplayer, surrender, debug mode selection and solo settings. HUD notices use the game's HUD font and material.
+
 ## 0.1.46
 
 - Added configurable multiplayer, solo debug, and surrender vote shortcuts under `[Hotkeys]`. The defaults are F7, F8, and F9.

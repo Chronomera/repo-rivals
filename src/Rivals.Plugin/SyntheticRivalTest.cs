@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Globalization;
 using System.Reflection;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -12,8 +11,6 @@ namespace Rivals.Plugin;
 
 internal sealed class SyntheticRivalTest : IDisposable
 {
-    private const string StageOneControl = "repo.rivals.f8.stage-one";
-    private const string StageTwoControl = "repo.rivals.f8.stage-two";
     private static SyntheticRivalTest? active;
     private static readonly FieldInfo BaseModules = StockExtractionHooks.Field<Level>("ModuleAmount");
     private static readonly FieldInfo DebugLevelSize = StockExtractionHooks.Field<LevelGenerator>("DebugLevelSize");
@@ -36,7 +33,7 @@ internal sealed class SyntheticRivalTest : IDisposable
     private readonly SyntheticRivalMissionSettings settings;
     private readonly Action<SyntheticRivalOptions> save;
     private readonly ManualLogSource log;
-    private readonly F8EditorInput editorInput = new();
+    private readonly SyntheticRivalMenu menu;
     private readonly List<StockCrewTruckGeometry> trucks = new();
     private readonly Dictionary<ExtractionPoint, RivalPad> rivalExtracts = new();
     private readonly HashSet<ExtractionPoint> nonLocalPads = new();
@@ -52,16 +49,9 @@ internal sealed class SyntheticRivalTest : IDisposable
     private ExtractionPoint? firstOwnPad;
     private float nextSample;
     private bool visible = true;
-    private string summary = "";
+    private MissionDepartureHud? summaryNotice;
+    private string[] summaryLines = [];
     private string? truckPlacementReason;
-    private bool editing;
-    private bool clearEditorControls;
-    private int editorMouseControl;
-    private SyntheticRivalOptions draft;
-    private int draftCount;
-    private string draftFirst = "";
-    private string draftSecond = "";
-    private string editMessage = "";
     private bool hasGenerationHooks;
     private bool builtTruckBays;
     private bool verifiedTruckRoutes;
@@ -87,6 +77,7 @@ internal sealed class SyntheticRivalTest : IDisposable
         settings = new SyntheticRivalMissionSettings(options);
         this.save = save;
         this.log = log;
+        menu = new SyntheticRivalMenu(ApplyEdits, SetSummaryVisibility);
     }
 
     public static SyntheticRivalTest? Open(string stageList, bool expandMap, bool addLoot, bool addEnemies, bool placeTrucks,
@@ -111,7 +102,6 @@ internal sealed class SyntheticRivalTest : IDisposable
             test.harmony.Patch(AccessTools.DeclaredMethod(typeof(ExtractionPoint), "Update"), prefix: Hook(nameof(AllowExtraction)));
             test.harmony.Patch(StockExtractionHooks.AddFloor, prefix: Hook(nameof(AllowMapFloor)));
             test.harmony.Patch(GameMethods.Resolve(StockMissionBootstrap.RegisterMapGeometry), prefix: Hook(nameof(AllowTruckMap)));
-            F8EditorInput.Install(test.harmony);
             SceneManager.activeSceneChanged += test.OnActiveSceneChanged;
             active = test;
             log.LogInfo($"Synthetic rivals configured for single-player missions at stages {string.Join(", ", stages)}.");
@@ -435,20 +425,20 @@ internal sealed class SyntheticRivalTest : IDisposable
 
     public void Update()
     {
-        if (editing)
-        {
-            if (!CanEdit)
-                CloseEditor();
-            else
-                editorInput.Refresh();
-        }
+        if (!CanEdit)
+            CloseEditor();
+        else if (menu.IsOpen)
+            menu.Refresh(MissionStatus());
         if (Current != this || !StockMissionBootstrap.InGeneratedStockMission())
             return;
         if (Bays is not null && !verifiedTruckRoutes)
             VerifyTruckRoutes(LevelGenerator.Instance);
         TickExtractions();
         if (LevelGenerator.Instance == reported)
+        {
+            RefreshSummary();
             return;
+        }
         var generator = LevelGenerator.Instance;
         var scene = generator.gameObject.scene;
         var modules = UnityEngine.Object.FindObjectsByType<Module>(FindObjectsSortMode.None).Count(module => module.gameObject.scene == scene);
@@ -462,174 +452,102 @@ internal sealed class SyntheticRivalTest : IDisposable
             ? $"{trucks.Count(truck => truck.Room.Reachable)}/{settings.Current.CrewCount} rival trucks reachable" +
                 (truckPlacementReason is null ? "" : " (incomplete)")
             : "truck placement off";
-        summary = $"Rival stages {string.Join(", ", settings.Current.Stages)} | {modules} rooms | loot budget {observed.Value:N0} | " +
-            $"{observed.LowThreats}/{observed.MediumThreats}/{observed.HighThreats} enemy slots (low/medium/high) | {truckResult}";
-        log.LogInfo(summary);
+        summaryLines =
+        [
+            $"Rival stages {string.Join(", ", settings.Current.Stages)}  ·  {modules} rooms",
+            $"Loot {observed.Value:N0}  ·  Enemies {observed.LowThreats}/{observed.MediumThreats}/{observed.HighThreats}",
+            truckResult
+        ];
+        RefreshSummary();
+        log.LogInfo(string.Join(" | ", summaryLines));
         log.LogInfo($"Mission {StockMissionBootstrap.SelectedStockMission()?.name ?? "unknown"} | base room target {RoomTarget} | " +
             $"room target with routes and pads {GrowthTarget} | add rival enemies {settings.Current.AddEnemies}.");
     }
 
     public void Draw(KeyCode hotkey)
     {
-        ReleaseEditorControls();
-        if (!CanEdit)
+        if (!CanEdit || RivalsHotkeys.Released(hotkey) is not { } key)
             return;
-        if (RivalsHotkeys.Released(hotkey) is { } key)
-        {
-            if (editing)
-            {
-                CloseEditor();
-                ReleaseEditorControls();
-            }
-            else
-                OpenEditor();
-            key.Use();
-            return;
-        }
-        if (editing)
-        {
-            DrawEditor(hotkey);
-            return;
-        }
-        if (GUI.Button(new Rect(12, 12, 154, 26), RivalsHotkeys.Caption("Rivals debug", hotkey)))
-            OpenEditor();
-        if (!visible || !reported || LevelGenerator.Instance != reported || !StockMissionBootstrap.InGeneratedStockMission())
-            return;
-
-        GUI.Box(new Rect(12, 42, Mathf.Min(730, Screen.width - 24), 28), summary);
-    }
-
-    internal bool OpenPanel()
-    {
-        if (!CanEdit)
-            return false;
-        if (!editing)
-            OpenEditor();
-        return true;
-    }
-
-    internal void ClosePanelFromGui()
-    {
-        CloseEditor();
-        ReleaseEditorControls();
-    }
-
-    private void OpenEditor()
-    {
-        draft = settings.Next;
-        draftCount = draft.CrewCount;
-        draftFirst = draft.FirstStage.ToString(CultureInfo.InvariantCulture);
-        draftSecond = (draft.SecondStage ?? draft.FirstStage).ToString(CultureInfo.InvariantCulture);
-        editMessage = "Changes apply when your next mission generates.";
-        editing = true;
-        editorInput.Open();
-    }
-
-    private void DrawEditor(KeyCode hotkey)
-    {
-        var previousMouseControl = GUIUtility.hotControl;
-        var width = Mathf.Min(560, Screen.width - 24);
-        GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, 48, width, 475), GUI.skin.box);
-        GUILayout.Label("Rivals debug settings for the next mission");
-        if (reported && LevelGenerator.Instance == reported)
-            GUILayout.Label($"Current mission stages {string.Join(", ", settings.Current.Stages)}");
-        draftCount = GUILayout.SelectionGrid(draftCount - 1, ["1 rival crew", "2 rival crews"], 2) + 1;
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Crew 1 stage", GUILayout.Width(110));
-        GUI.SetNextControlName(StageOneControl);
-        draftFirst = GUILayout.TextField(draftFirst, 10);
-        GUILayout.EndHorizontal();
-        GUILayout.BeginHorizontal();
-        var previouslyEnabled = GUI.enabled;
-        GUI.enabled = previouslyEnabled && draftCount == 2;
-        GUILayout.Label("Crew 2 stage", GUILayout.Width(110));
-        GUI.SetNextControlName(StageTwoControl);
-        draftSecond = GUILayout.TextField(draftSecond, 10);
-        GUI.enabled = previouslyEnabled;
-        GUILayout.EndHorizontal();
-        draft = draft with
-        {
-            ExpandMap = GUILayout.Toggle(draft.ExpandMap, "Expand map for rival crews"),
-            AddLoot = GUILayout.Toggle(draft.AddLoot, "Add loot"),
-            AddEnemies = GUILayout.Toggle(draft.AddEnemies, "Add capped rival enemy pressure"),
-            PlaceTrucks = GUILayout.Toggle(draft.PlaceTrucks, "Place rival trucks"),
-            AddExtracts = GUILayout.Toggle(draft.AddExtracts, "Add rival stage's extra extractors"),
-            KeepOwnQuota = GUILayout.Toggle(draft.KeepOwnQuota, "Keep my quota near the solo target")
-        };
-        visible = GUILayout.Toggle(visible, "Show test summary");
-        GUILayout.Label(editMessage);
-        if (truckPlacementReason is not null && LevelGenerator.Instance == reported)
-            GUILayout.Label(truckPlacementReason);
-        if (LevelGenerator.Instance == reported && rivalExtractCounts.Length > 0)
-            for (var crew = 0; crew < rivalExtractCounts.Length; crew++)
-            {
-                var pads = rivalExtracts.Values.Where(pad => pad.Crew == crew).ToArray();
-                var open = pads.FirstOrDefault(pad => pad.Volume && !pad.Complete);
-                var haul = open is null ? "" : $" · active haul {open.Haul:N0}/{open.Goal:N0}";
-                GUILayout.Label($"Rival {crew + 1} · {pads.Length}/{rivalExtractCounts[crew]} pads · {pads.Count(pad => pad.Complete)} complete{haul}");
-            }
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Apply to next mission"))
-            ApplyEdits();
-        var close = GUILayout.Button(RivalsHotkeys.Caption("Close", hotkey));
-        GUILayout.EndHorizontal();
-        GUILayout.EndArea();
-        if (GUIUtility.hotControl != previousMouseControl)
-            editorMouseControl = GUIUtility.hotControl;
-        if (close)
-        {
+        if (menu.IsOpen)
             CloseEditor();
-            ReleaseEditorControls();
-        }
+        else
+            OpenPanel();
+        key.Use();
     }
 
-    private void ApplyEdits()
+    internal bool OpenPanel() => CanEdit && menu.Open(settings.Next, visible);
+
+    private string MissionStatus()
     {
-        var text = draftCount == 2 ? draftFirst + "," + draftSecond : draftFirst;
-        if (SyntheticRivalStages.Parse(text) is not { } stages || stages.Length != draftCount)
+        if (!reported || LevelGenerator.Instance != reported)
+            return "";
+        var lines = new List<string> { $"Current rival stages {string.Join(", ", settings.Current.Stages)}" };
+        if (truckPlacementReason is not null)
+            lines.Add("Check the BepInEx log for rival truck route details.");
+        for (var crew = 0; crew < rivalExtractCounts.Length; crew++)
         {
-            editMessage = "Enter a positive stage number for each enabled crew.";
-            return;
+            var pads = rivalExtracts.Values.Where(pad => pad.Crew == crew).ToArray();
+            var open = pads.FirstOrDefault(pad => pad.Volume && !pad.Complete);
+            var haul = open is null ? "" : $"  ·  Haul {open.Haul:N0}/{open.Goal:N0}";
+            lines.Add($"Rival {crew + 1}  ·  {pads.Length}/{rivalExtractCounts[crew]} pads  ·  {pads.Count(pad => pad.Complete)} complete{haul}");
         }
-        settings.Next = draft with { FirstStage = stages[0], SecondStage = draftCount == 2 ? stages[1] : null };
+        return string.Join("\n", lines);
+    }
+
+    private string ApplyEdits(SyntheticRivalOptions options)
+    {
+        settings.Next = options;
         try
         {
-            save(settings.Next);
-            editMessage = $"Saved for next mission. Rival stages {string.Join(", ", stages)}.";
+            save(options);
+            return $"Saved for next mission. Rival stages {string.Join(", ", options.Stages)}.";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             log.LogWarning("Rival settings were applied for this session. The config file could not be saved.");
-            editMessage = "Applied for this session. The config file could not be saved.";
+            return "Applied for this session. The config file could not be saved.";
         }
     }
 
-    internal void CloseEditor()
+    internal void CloseEditor() => menu.Close();
+
+    private void SetSummaryVisibility(bool enabled)
     {
-        if (!editing)
-            return;
-        editing = false;
-        editorInput.Dispose();
-        clearEditorControls = true;
+        visible = enabled;
+        RefreshSummary();
     }
 
-    private void ReleaseEditorControls()
+    private void RefreshSummary()
     {
-        if (!clearEditorControls)
-            return;
-        if (GUI.GetNameOfFocusedControl() is StageOneControl or StageTwoControl)
-            GUI.FocusControl(null);
-        if (editorMouseControl != 0 && GUIUtility.hotControl == editorMouseControl)
-            GUIUtility.hotControl = 0;
-        editorMouseControl = 0;
-        clearEditorControls = false;
+        if (visible && summaryLines.Length > 0 && reported && LevelGenerator.Instance == reported)
+        {
+            if (!summaryNotice)
+                summaryNotice = MissionDepartureHud.Show(reported!.gameObject.scene, "SOLO RIVALS", summaryLines,
+                    float.PositiveInfinity, width: 252f, topLeft: true);
+        }
+        else
+            ClearSummary();
     }
 
-    private void OnActiveSceneChanged(Scene previous, Scene current) => CloseEditor();
+    private void ClearSummary()
+    {
+        if (summaryNotice)
+            summaryNotice!.Dismiss();
+        summaryNotice = null;
+    }
+
+    private void OnActiveSceneChanged(Scene previous, Scene current)
+    {
+        CloseEditor();
+        ClearSummary();
+        summaryLines = [];
+    }
 
     private void ResetMission()
     {
         CloseEditor();
+        ClearSummary();
+        summaryLines = [];
         ClearTrucks();
         Bays = settings.Current.PlaceTrucks ? new StockTruckBays(settings.Current.CrewCount) : null;
         builtTruckBays = false;
@@ -677,6 +595,7 @@ internal sealed class SyntheticRivalTest : IDisposable
     {
         SceneManager.activeSceneChanged -= OnActiveSceneChanged;
         CloseEditor();
+        ClearSummary();
         if (ReferenceEquals(active, this))
             active = null;
         ClearTrucks();

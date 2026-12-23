@@ -165,25 +165,33 @@ internal static class SyntheticRivalChecks
         static int Calls(MethodDefinition method, string type, string name) => method.Body.Instructions.Count(instruction =>
             instruction.Operand is MethodReference reference && reference.DeclaringType.Name == type && reference.Name == name);
 
-        Need(Calls(GameMethod("CursorManager", "Awake"), "Cursor", "set_visible") == 1 &&
-            Calls(GameMethod("CursorManager", "Unlock"), "Cursor", "set_visible") == 1 &&
-            Calls(GameMethod("CursorManager", "Unlock"), "Cursor", "set_lockState") == 1 &&
-            Calls(GameMethod("CursorManager", "Update"), "Cursor", "set_lockState") == 1 &&
-            Calls(GameMethod("MenuCursor", "Update"), "GameObject", "SetActive") == 2,
-            "F8 must intercept the pinned game's stock cursor requests and cursor mesh visibility.");
-        Need(new[] { "KeyDown", "KeyHold", "KeyUp" }.All(method =>
-                Calls(GameMethod("InputManager", method), "InputManager", "GamepadTextInputBlocked") == 1) &&
-            Calls(GameMethod("SemiFunc", "InputUIClick"), "SemiFunc", "NoExternalTextInputActive") == 1,
-            "F8 must consume stock gameplay and menu input through the pinned game's input routes.");
+        Need(Calls(GameMethod("MenuManager", "StateOpen"), "SemiFunc", "CursorUnlock") == 1 &&
+            Calls(GameMethod("MenuTextInput", "Update"), "MenuManager", "TextInputActive") > 0 &&
+            Calls(GameMethod("MenuTextInput", "Update"), "GamepadTextInput", "Show") > 0 &&
+            GameMethod("MenuPagePopUpTextInput", "Awake").Body.Instructions.Any(i =>
+                i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference { Name: "instance" }) &&
+            Calls(GameMethod("MenuPagePopUpTextInput", "ButtonEventConfirm"), "MenuManager", "PageReactivatePageUnderThisPage") == 1,
+            "The stock pages must own cursor, keyboard, controller input and restoration.");
 
         MethodDefinition ModMethod(string type, string method) => mod.MainModule.GetType("Rivals.Plugin." + type)
             .Methods.Single(value => value.Name == method);
-        Need(Calls(ModMethod("F8EditorInput", "RestoreStockPointer"), "Cursor", "set_lockState") == 1 &&
-            Calls(ModMethod("F8EditorInput", "RestoreStockPointer"), "Cursor", "set_visible") == 1 &&
+        Need(Calls(ModMethod("SyntheticRivalTest", "OpenPanel"), "SyntheticRivalMenu", "Open") == 1 &&
+            Calls(ModMethod("SyntheticRivalMenu", "Open"), "RivalsLobbyMenu", "OpenDialog") == 1 &&
+            Calls(ModMethod("SyntheticRivalMenu", "Open"), "RivalsLobbyMenu", "CloneButton") == 1 &&
+            Calls(ModMethod("SyntheticRivalMenu", "OpenStages"), "MenuManager", "PagePopUpTextInput") == 1 &&
+            ModMethod("SyntheticRivalMenu", "OpenStages").Body.Instructions.Any(i =>
+                i.Operand is FieldReference { DeclaringType.Name: "MenuPagePopUpTextInput", Name: "instance" }) &&
+            Calls(ModMethod("SyntheticRivalMenu", "SetStages"), "SyntheticRivalStages", "Parse") == 1 &&
+            Calls(ModMethod("SyntheticRivalMenu", "Close"), "RivalsLobbyMenu", "ClosePage") == 2 &&
+            Calls(ModMethod("RivalsDebugModeMenu", "Open"), "RivalsLobbyMenu", "OpenDialog") == 1 &&
             Calls(ModMethod("SyntheticRivalTest", "OnActiveSceneChanged"), "SyntheticRivalTest", "CloseEditor") == 1 &&
-            Calls(ModMethod("RivalsPlugin", "OnDisable"), "SyntheticRivalTest", "CloseEditor") == 1 &&
-            Calls(ModMethod("SyntheticRivalTest", "Update"), "SemiFunc", "CursorUnlock") == 0,
-            "The cursor lease must restore native requests and close on scene change or teardown without refreshing stock timers.");
+            Calls(ModMethod("RivalsPlugin", "OnDisable"), "SyntheticRivalTest", "CloseEditor") == 1,
+            "Solo settings, stage entry and mode selection must use native pages and close on scene change or teardown.");
+
+        Need(mod.MainModule.GetTypeReferences().All(type => type.FullName is not ("UnityEngine.GUI" or "UnityEngine.GUILayout")) &&
+            ModMethod("MissionDepartureHud", "AddText").Body.Instructions.Any(i =>
+                i.Operand is MethodReference { Name: "set_fontSharedMaterial" }),
+            "Rivals menu controls must use native pages, with HUD notices using the stock text material.");
     }
 
     public static void ExtractorPresentationAndEnemies(string managed, string plugin)

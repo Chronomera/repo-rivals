@@ -40,12 +40,6 @@ internal sealed partial class InternetFixtureLaunch
             BeginAutomaticSearch(null);
     }
 
-    internal void BeginRivalPoolSearch()
-    {
-        if (RivalPoolEndpoint is { } endpoint)
-            BeginAutomaticSearch(endpoint);
-    }
-
     private bool BeginAutomaticSearch(Uri? endpoint, bool refreshLoadout = true)
     {
         if (HasCode || Searching || BlocksMovement)

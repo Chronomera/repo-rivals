@@ -5,7 +5,7 @@ Two crews can loot the same building in separate R.E.P.O. runs. Each crew brings
 ## Get started
 
 1. In **Thunderstore Mod Manager**, select **R.E.P.O.** and install **Rivals** by **Mana_Engine**. The manager installs BepInExPack with it.
-2. Everyone playing needs **Rivals and the same other mods and versions**. Launch with **Modded**.
+2. Everyone playing needs **the same Rivals version and shared mods**. Rivals ignores client-only packages described below. Launch with **Modded**.
 3. Each crew makes **its own private lobby**. Open **Rivals multiplayer** in that lobby, or press **F7**.
 
 ## Hotkeys
@@ -30,11 +30,17 @@ Use Unity key names such as `F10` or `Home`. Set a shortcut to `None` to disable
 
 Start your missions close together. From **Start Game**, the first crew waits up to **60 seconds** by default. On later missions, search while you're in the truck before launch. The wait there is **10 seconds** by default. If the window runs out, you continue your own mission. Your regular lobbies stay private.
 
-Choose **Find rivals → Public rivals** for the next mission or **Find rivals → Entire run** to search at each eligible truck staging stop. **Rival crew ready** appears when a compatible crew is searching. Launch from the truck to queue. **Stop run search** turns off the opt-in. Leaving the run or losing it also clears the opt-in.
+Choose **Find rivals → Public rivals** to search at each eligible truck staging stop for the rest of the run. **Rival crew ready** appears when a compatible crew is searching. Launch from the truck to queue. **Stop run search** turns off the opt-in. Leaving the run or losing it also clears the opt-in.
 
 Private codes show build, Photon region, and mod-loadout mismatches. Open **Compare mods → Share mod list** on both clients to compare plugin IDs, versions, and files. **Copy details** copies the differences.
 
-The **Rivals multiplayer** panel (F7) shows **Eligible queue** for other players with your exact mod loadout who are waiting for a match in your Photon region. **Compatible online** counts other active Rivals sessions with that loadout across all regions, including players who are outside the queue. While Rivals is enabled, it sends a temporary session ID and mod fingerprint to the configured pool. Set `ShareOnlinePresence = false` under `[Matchmaking]` in `BepInEx/config/repo.rivals.cfg` to view counts without contributing your session.
+The **Rivals multiplayer** panel (F7) shows **Eligible queue** for compatible players waiting for a match in your Photon region. **Compatible online** counts other compatible Rivals sessions across all regions, including players outside the queue. While Rivals is enabled, it sends a temporary session ID and mod fingerprint to the configured pool. Set `ShareOnlinePresence = false` under `[Matchmaking]` in `BepInEx/config/repo.rivals.cfg` to view counts without contributing your session.
+
+## Client-side mods
+
+Rivals skips mod-manager packages that its bundled Thunderstore catalog lists as **Client-side** only. That includes REPOConfig, MenuLib, Clear UI, and REPO HD. Packages also tagged **Server-side** still need to match. Rivals also recognizes the REPOConfig and MenuLib plugin IDs in manual installs. The same compatibility rules apply to matchmaking, private codes, and the player counts.
+
+In `[Compatibility]` in `BepInEx/config/repo.rivals.cfg`, add other known client-only BepInEx plugin IDs to `AdditionalClientOnlyPluginIds` as a comma-separated list. This skips those plugins and their DLLs. Extra dependencies and asset bundles still go through package or file matching. Set `ExcludeClientSideMods = false` to disable automatic exclusions. Restart after editing either setting.
 
 ## In a shared mission
 

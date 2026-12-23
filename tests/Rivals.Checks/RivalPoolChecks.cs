@@ -1,5 +1,6 @@
 using Mono.Cecil;
 using Rivals.DiscoveryHost;
+using Rivals.Plugin;
 using Rivals.Rules;
 
 internal static class RivalPoolChecks
@@ -40,6 +41,59 @@ internal static class RivalPoolChecks
             RivalPoolHttp.ResolveEndpoint("OFF", origin) is null &&
             RivalPoolHttp.ResolveEndpoint("http://manual.example.test", origin) is null,
             "Fresh and existing profiles must pick up the default endpoint with no config and preserve overrides.");
+    }
+
+    public static void ClientSideMods()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(TransferChecks.FixtureRoot, $"loadout-{Guid.NewGuid():N}")).FullName;
+        var plugins = Directory.CreateDirectory(Path.Combine(root, "plugins")).FullName;
+        var patchers = Path.Combine(root, "patchers");
+        string Write(string parent, string name, string contents)
+        {
+            var path = Path.Combine(parent, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, contents);
+            return path;
+        }
+
+        const string rivalsId = "repo.rivals";
+        var rivals = (rivalsId, "1.0", Write(plugins, "Rivals.dll", "Rivals"));
+        var rules = Write(plugins, "Rivals.Rules.dll", "rules");
+        var inventory = new RivalsLoadoutInventory(true, "", rivalsId);
+        var baseline = inventory.Fingerprint([rivals], patchers, plugins, rules);
+
+        var config = ("nickklmao.repoconfig", "1.4.0", Write(plugins, "REPOConfig.dll", "config UI"));
+        var menu = ("nickklmao.menulib", "2.7.0", Write(plugins, "MenuLib.dll", "menu UI"));
+        var clear = ("soundedsquash.clearui", "0.2.1", Write(plugins, "soundedsquash-Clear_UI/ClearUI.dll", "clear UI"));
+        Write(plugins, "soundedsquash-Clear_UI/extra/bundle", "UnityFS\0client visuals");
+        Write(patchers, "BlueAmulet-REPO_HD/REPO_HD.dll", "client-side patcher fixture");
+        var withClientMods = inventory.Fingerprint([rivals, config, menu, clear], patchers, plugins, rules);
+        Need(baseline.Fingerprint == withClientMods.Fingerprint && withClientMods.Plugins.SequenceEqual(baseline.Plugins),
+            "Automatic exclusions must apply to package assets and patchers and manually installed REPOConfig and MenuLib.");
+        Need(new RivalsLoadoutInventory(false, "", rivalsId)
+            .Fingerprint([rivals, config, menu, clear], patchers, plugins, rules).Fingerprint != baseline.Fingerprint,
+            "Disabling automatic exclusions must count the installed client-side mods.");
+
+        var extra = ("example.localui", "1.0", Write(plugins, "LocalUI.dll", "another local UI"));
+        var custom = new RivalsLoadoutInventory(true, " , Example.LocalUI, repo.rivals ", rivalsId);
+        var excluded = custom.Fingerprint([rivals, config, menu, clear, extra], patchers, plugins, rules);
+        Need(excluded.Fingerprint == baseline.Fingerprint &&
+            inventory.Fingerprint([rivals, config, menu, clear, extra], patchers, plugins, rules).Fingerprint != baseline.Fingerprint,
+            "Additional plugin IDs should match exactly, ignore case and whitespace and keep the Rivals plugin.");
+        var shared = ("example.shared", "1.0", extra.Item3);
+        var sharedAssembly = custom.Fingerprint([rivals, config, menu, clear, extra, shared], patchers, plugins, rules);
+        Need(sharedAssembly.Fingerprint != baseline.Fingerprint && sharedAssembly.Plugins.Any(mod => mod.Id == shared.Item1),
+            "Excluding one plugin must retain a shared plugin in the same DLL.");
+        File.Delete(extra.Item3);
+
+        var extractTypes = ("example.extracts", "1.0", Write(plugins, "Mana_Engine-MoreExtractTypes/Extractions.dll", "shared rules"));
+        Need(inventory.Fingerprint([rivals, config, menu, clear, extractTypes], patchers, plugins, rules).Fingerprint != baseline.Fingerprint,
+            "A package with both client-side and server-side tags must remain in compatibility.");
+        File.Delete(extractTypes.Item3);
+
+        Write(plugins, "UnknownPackage/soundedsquash-Clear_UI/unrelated.bundle", "UnityFS\0shared content");
+        Need(inventory.Fingerprint([rivals, config, menu, clear], patchers, plugins, rules).Fingerprint != baseline.Fingerprint,
+            "Nested folders and unknown package assets must still be compared.");
     }
 
     public static void Reservations()
@@ -177,7 +231,7 @@ internal static class RivalPoolChecks
     {
         using var mod = AssemblyDefinition.ReadAssembly(plugin);
         var launch = mod.MainModule.GetType("Rivals.Plugin.InternetFixtureLaunch");
-        var names = new[] { "BeginRivalPoolSearch", "PollRivalPool", "ApplyPoolReply", "WithdrawRivalPool", "OpenSearchRelay" };
+        var names = new[] { "PollRivalPool", "ApplyPoolReply", "WithdrawRivalPool", "OpenSearchRelay" };
         var calls = launch.Methods.Where(method => names.Contains(method.Name))
             .SelectMany(method => method.Body.Instructions).Select(instruction => instruction.Operand).OfType<MethodReference>().ToArray();
         Need(calls.Any(call => call.Name == "AllowsLocalPeer") && calls.Any(call => call.Name == "OpenReservedFriend") &&
@@ -189,7 +243,7 @@ internal static class RivalPoolChecks
         var population = mod.MainModule.GetType("Rivals.Plugin.RivalPoolPopulation").Methods.Single(method => method.Name == "Poll");
         var startSearch = launch.Methods.Single(method => method.Name == "BeginAutomaticSearch").Body.Instructions;
         Need(inventory.Any(i => i.Operand is MethodReference { Name: "get_PluginInfos" }) &&
-            inventory.Any(i => i.Operand is MethodReference { Name: "Fingerprint" }) &&
+            inventory.Any(i => i.Operand is MethodReference { DeclaringType.Name: "RivalsLoadoutInventory", Name: "Fingerprint" }) &&
             compatibility.Any(i => i.Operand is MethodReference { DeclaringType.Name: "RivalsModLoadout", Name: "Read" }) &&
             population.Body.Instructions.Any(i => i.Operand is MethodReference { DeclaringType.Name: "RivalsModLoadout", Name: "Read" }) &&
             startSearch.Any(i => i.Operand is MethodReference { Name: "ReadModCompatibility" }),
@@ -200,6 +254,11 @@ internal static class RivalPoolChecks
             Calls("PollRunSearch", "InModeSwitchStaging") && Calls("PollRunSearch", "BeginAutomaticSearch") &&
             Calls("ApplyPoolReply", "ReportStagingAvailability") && Calls("ReportStagingAvailability", "InTruckStaging"),
             "Run consent must reuse the normal staged search and show compatible availability at the truck.");
+        var publicAction = mod.MainModule.GetType("Rivals.Plugin.RivalsLobbyMenu").Methods.Single(method => method.Name == "FirstAction");
+        Need(publicAction.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "BeginRivalPoolSearch" }) &&
+            Calls("BeginRivalPoolSearch", "BeginAutomaticSearch") && Calls("BeginRivalPoolSearch", "get_SelectedRunSlot") &&
+            Calls("StopSearch", "EndRunSearch") && Calls("ObserveMissionLaunch", "EndRunSearch"),
+            "The public queue button must opt into the run search and preserve both explicit and crew-loss cancellation.");
         var origin = mod.CustomAttributes.Single(attribute => attribute.AttributeType.FullName == "System.Reflection.AssemblyMetadataAttribute" &&
             attribute.ConstructorArguments[0].Value is "RivalsPublicPoolOrigin");
         Need(origin.ConstructorArguments[1].Value is string value &&

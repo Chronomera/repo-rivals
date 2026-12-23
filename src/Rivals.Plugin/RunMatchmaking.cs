@@ -1,4 +1,5 @@
 using Photon.Pun;
+using Photon.Realtime;
 using UnityEngine.SceneManagement;
 
 namespace Rivals.Plugin;
@@ -6,27 +7,25 @@ namespace Rivals.Plugin;
 internal sealed partial class InternetFixtureLaunch
 {
     private string? matchmakingRunSlot;
+    private Room? matchmakingStartingRoom;
     private DateTimeOffset nextRunSearch;
     private MissionDepartureHud? runReadyNotice;
 
-    internal bool RunSearchActive => matchmakingRunSlot is not null;
+    internal bool RunSearchActive => matchmakingRunSlot is not null || matchmakingStartingRoom is not null;
 
-    internal void BeginRunSearch()
+    internal void BeginRivalPoolSearch()
     {
-        if (RivalPoolEndpoint is not { } endpoint || HasCode || Searching || BlocksMovement)
+        if (RivalPoolEndpoint is not { } endpoint || !BeginAutomaticSearch(endpoint) || friendSearch is not { } search)
             return;
-        if (NativeOriginSaves.SelectedRunSlot is not { } slot)
-        {
-            message = "Select a private run before enabling run matchmaking.";
-            return;
-        }
-        if (BeginAutomaticSearch(endpoint))
-            matchmakingRunSlot = slot;
+        matchmakingRunSlot = NativeOriginSaves.SelectedRunSlot;
+        // A new private lobby can opt in before the stock game assigns a save slot.
+        matchmakingStartingRoom = matchmakingRunSlot is null ? search.Room : null;
     }
 
     internal void EndRunSearch()
     {
         matchmakingRunSlot = null;
+        matchmakingStartingRoom = null;
         nextRunSearch = default;
         if (runReadyNotice)
             runReadyNotice!.Dismiss();
@@ -37,16 +36,23 @@ internal sealed partial class InternetFixtureLaunch
 
     private void PollRunSearch(DateTimeOffset now)
     {
-        if (matchmakingRunSlot is not { } slot)
+        if (!RunSearchActive)
             return;
+        var selected = NativeOriginSaves.SelectedRunSlot;
         if (StockMissionBootstrap.AtMainMenu() ||
-            NativeOriginSaves.SelectedRunSlot is { } selected && selected != slot)
+            (matchmakingStartingRoom is { } room && !ReferenceEquals(PhotonNetwork.CurrentRoom, room)) ||
+            (matchmakingRunSlot is { } slot && selected is not null && selected != slot))
         {
             EndRunSearch();
             return;
         }
+        if (matchmakingStartingRoom is not null && selected is not null)
+        {
+            matchmakingRunSlot = selected;
+            matchmakingStartingRoom = null;
+        }
         if (now < nextRunSearch || HasCode || Searching || BlocksMovement || !canSelectInternet() ||
-            NativeOriginSaves.SelectedRunSlot != slot || !StockMissionBootstrap.InModeSwitchStaging() ||
+            (matchmakingStartingRoom is null && selected != matchmakingRunSlot) || !StockMissionBootstrap.InModeSwitchStaging() ||
             !PhotonNetwork.IsMasterClient || PhotonNetwork.CurrentRoom is not { IsOffline: false, IsVisible: false, PlayerCount: 1 } ||
             RivalPoolEndpoint is not { } endpoint)
             return;

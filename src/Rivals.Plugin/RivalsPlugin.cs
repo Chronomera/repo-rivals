@@ -14,7 +14,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 {
     public const string Id = "repo.rivals";
     public const string Name = "R.E.P.O Rivals";
-    public const string Version = "0.1.46";
+    public const string Version = "0.1.47";
     internal const string SupportedGame = "FD720445EA0F5912062E71C9CABC90CDB17D95576112E48A4758BAA29B5E878A";
     private const string SupportedUnity = "6000.3.28f1";
 
@@ -24,6 +24,8 @@ public sealed class RivalsPlugin : BaseUnityPlugin
     private InternetFixtureLaunch? internetLobby;
     private RivalPoolPopulation? population;
     private RivalsHotkeys? hotkeys;
+    private RivalsDebugModeMenu? debugModeMenu;
+    private MissionDepartureHud? modeNotice;
     private SyntheticRivalTest? syntheticTest;
     private TestModeSelection? testMode;
     private Func<SyntheticRivalTest?>? openSolo;
@@ -75,6 +77,10 @@ public sealed class RivalsPlugin : BaseUnityPlugin
             "Leave blank for this build's public pool. Set off to hide Public rivals, or use a test coordinator URL. Restart after editing.");
         var sharePresence = Config.Bind("Matchmaking", "ShareOnlinePresence", true,
             "Count this Rivals session as online in the configured pool. Shares a temporary session ID and mod fingerprint. Turn off to keep viewing counts without contributing.");
+        var excludeClientSide = Config.Bind("Compatibility", "ExcludeClientSideMods", true,
+            "Ignore packages tagged Client-side without Server-side in this build's Thunderstore catalog, plus REPOConfig and MenuLib. Restart after editing.");
+        var clientOnlyPlugins = Config.Bind("Compatibility", "AdditionalClientOnlyPluginIds", "",
+            "Comma-separated BepInEx plugin IDs for additional client-only mods. Excludes the plugin and its DLL if no shared plugin uses it. Restart after editing.");
         var a = Config.Bind("Fixture", "OriginSlotA", "", "Stock save slot for the first disposable run. Use only the folder name.");
         var b = Config.Bind("Fixture", "OriginSlotB", "", "Stock save slot for the second disposable run. Use only the folder name.");
         if (!enabled.Value && !audit.Value && !isolatedSaves.Value && !NativeOriginSaves.IsDisposableProfile())
@@ -109,12 +115,15 @@ public sealed class RivalsPlugin : BaseUnityPlugin
                 var modes = new TestModeSelection(debugMenu.Value);
                 testMode = modes;
                 if (modes.DebugMenuEnabled)
+                {
+                    debugModeMenu = new RivalsDebugModeMenu(mode => RequestTestMode(mode, StockMissionBootstrap.InModeSwitchStaging()));
                     openSolo = () => SyntheticRivalTest.Open(stages.Value, expandMap.Value, addLoot.Value, addEnemies.Value,
                         placeTrucks.Value, keepQuota.Value, addExtracts.Value, SaveTestSettings, Logger);
+                }
                 if ((live.Value || modes.DebugMenuEnabled) && !string.IsNullOrWhiteSpace(invitation.Value))
                     openPrepared = () => PreparedFixtureLaunch.Open(invitation.Value, lobbyCode.Value, () => chance.Value,
                         TimeSpan.FromSeconds(preGameSeconds.Value), TimeSpan.FromSeconds(queueSeconds.Value), DateTimeOffset.UtcNow, Logger);
-                var loadout = new RivalsModLoadout(Logger);
+                var loadout = new RivalsModLoadout(Logger, new RivalsLoadoutInventory(excludeClientSide.Value, clientOnlyPlugins.Value, Id));
                 if (RivalPoolHttp.ResolveEndpoint(rivalPool.Value, PublicPoolOrigin()) is { } endpoint)
                     population = new RivalPoolPopulation(endpoint, loadout, () => sharePresence.Value);
                 openInternet = () => InternetFixtureLaunch.Open(TimeSpan.FromSeconds(preGameSeconds.Value), TimeSpan.FromSeconds(queueSeconds.Value),
@@ -205,14 +214,13 @@ public sealed class RivalsPlugin : BaseUnityPlugin
     {
         if (testMode is not { DebugMenuEnabled: true } modes)
             return;
-        var staging = StockMissionBootstrap.InModeSwitchStaging();
         if ((RivalsHotkeys.Released(soloKey) ?? RivalsHotkeys.Released(multiplayerKey)) is { } key)
         {
             var requested = key.keyCode == soloKey && (soloKey != multiplayerKey || modes.Current == RivalsTestMode.Solo)
                 ? RivalsTestMode.Solo : RivalsTestMode.Live;
             if (requested != modes.Current)
             {
-                RequestTestMode(requested, staging);
+                RequestTestMode(requested, StockMissionBootstrap.InModeSwitchStaging());
                 key.Use();
             }
             else if (modes.Pending.HasValue)
@@ -220,20 +228,6 @@ public sealed class RivalsPlugin : BaseUnityPlugin
                 modes.Request(requested, Pairing);
                 ShowModeStatus("Pending mode change cancelled.");
             }
-        }
-
-        if (staging)
-        {
-            if (GUI.Button(new Rect(12, Screen.height - 41, 153, 28), RivalsHotkeys.Caption("Solo debug", soloKey)))
-                RequestTestMode(RivalsTestMode.Solo, staging);
-            if (GUI.Button(new Rect(171, Screen.height - 41, 153, 28), RivalsHotkeys.Caption("Live lobby codes", multiplayerKey)))
-                RequestTestMode(RivalsTestMode.Live, staging);
-        }
-        if (Time.unscaledTime < showModeStatusUntil || modes.Pending.HasValue || staging)
-        {
-            var status = Time.unscaledTime < showModeStatusUntil ? modeStatus : modes.Pending.HasValue
-                ? "Mode change queued for the menu or staging after any active pairing." : $"Rivals debug mode: {ModeName(modes.Current)}";
-            GUI.Box(new Rect(12, Screen.height - (staging ? 73 : 43), Mathf.Min(650, Screen.width - 24), 28), status);
         }
     }
 
@@ -254,7 +248,7 @@ public sealed class RivalsPlugin : BaseUnityPlugin
         }
         if (staging)
         {
-            syntheticTest?.ClosePanelFromGui();
+            syntheticTest?.CloseEditor();
             internetLobby?.ClosePanel();
         }
         else
@@ -335,6 +329,9 @@ public sealed class RivalsPlugin : BaseUnityPlugin
     {
         modeStatus = message;
         showModeStatusUntil = Time.unscaledTime + 7f;
+        if (modeNotice)
+            modeNotice!.Dismiss();
+        modeNotice = MissionDepartureHud.Show(SceneManager.GetActiveScene(), "RIVALS MODE", [message], 7f, width: 365f);
     }
 
     private static string ModeName(RivalsTestMode mode) => mode switch
@@ -382,6 +379,12 @@ public sealed class RivalsPlugin : BaseUnityPlugin
             internetLobby?.OriginRestored();
         }
         ApplyPendingMode();
+        if (debugModeMenu is not null && testMode is { } modes)
+        {
+            var status = Time.unscaledTime < showModeStatusUntil ? modeStatus : modes.Pending.HasValue
+                ? "Mode change queued for the next safe staging area." : $"Current mode  {ModeName(modes.Current)}";
+            debugModeMenu.Refresh(transferFixture is null, status);
+        }
         if (observer is null || Time.unscaledTime < nextFlush)
             return;
 
@@ -422,6 +425,10 @@ public sealed class RivalsPlugin : BaseUnityPlugin
 
     private void OnDisable()
     {
+        debugModeMenu?.Dispose();
+        if (modeNotice)
+            modeNotice!.Dismiss();
+        modeNotice = null;
         syntheticTest?.CloseEditor();
         internetLobby?.ClosePanel();
     }

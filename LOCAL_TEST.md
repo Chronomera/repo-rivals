@@ -4,18 +4,18 @@ For one PC and one Steam account, use the configurable synthetic rivals test des
 
 ## Synthetic rivals
 
-Install **R.E.P.O Rivals 0.1.46** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`. This guide uses the defaults from `[Hotkeys]`.
+Install **R.E.P.O Rivals 0.1.47** in your Thunderstore test profile. Test runs are isolated automatically. Launch through **Modded** once to create the configuration, then quit. Open `BepInEx/config/repo.rivals.cfg` in the Thunderstore profile and set this key under `[Testing]`. This guide uses the defaults from `[Hotkeys]`.
 
 ```ini
 [Testing]
 EnableDebugMenu = true
 ```
 
-This setting defaults to `false` and is read when the game launches. While it is off, the saved `SimulateRivals` preference is ignored. After opting in and launching through **Modded**, press **F8** or select **Solo debug (F8)**, then choose **Single Player** and use a disposable run. The selected mode is saved for the next launch.
+This setting defaults to `false` and is read when the game launches. While it is off, the saved `SimulateRivals` preference is ignored. After opting in and launching through **Modded**, press **F8** or choose **Solo rivals** from **Rivals debug**. Then choose **Single Player** and use a disposable run. The selected mode is saved for the next launch.
 
-Press **F8** in solo mode to open the editor from the menu, staging, shop, or a generated mission. Choose one or two crews, enter their stages, and toggle their effects. Select **Apply to next mission**. Rivals saves the applied settings and takes a fresh snapshot when the next map generates. Any mission already loading or being played keeps its original settings.
+Press **F8** in solo mode to open the settings from the menu, staging, shop, or a generated mission. Use **Rival stages** to enter one or two stages separated by a comma, toggle the effects you want, then select **Apply**. Rivals saves the applied settings and takes a fresh snapshot when the next map generates. Any mission already loading or being played keeps its original settings.
 
-The system pointer stays visible above F8 and lines up with the controls and text selection. Close with **F8** or **Close (F8)**. Check both over a stock menu, where the stock pointer should return, and during a mission, where mouse look should resume. If you switch scenes with F8 open, the editor closes and keeps only settings you applied.
+The editor uses the game's menu cursor, navigation and text field. Close the editor with **F8** or **Close**. A scene change closes the editor and keeps applied settings.
 
 For the three-crew example, set both rivals to **stage 1** and start a fresh run. Rivals requests three extractors, with one open pad for you and one for each rival. A rival pad can accept settled cargo and bank it for its owner. Removing cargo before the commit lowers that rival's haul. Your map and objective count show your own pads. F8 can show each simulated rival's assigned pads and progress for testing.
 
@@ -23,9 +23,9 @@ With truck placement enabled, Rivals reserves a vanilla opening room for each si
 
 Switch to live lobby codes with **F7** at the main menu or in staging. Switch back with **F8**. A request made during a mission waits for safe staging. An active code or pairing must finish or be cancelled before switching. Hosting or joining a code requires a separate click after selecting live mode.
 
-**Expand map for rival crews** targets 150% of the largest stock room budget for one rival or 175% for two. With a stage-one local crew and two stage-ten rivals, the base target is 18. The log reports the base target, the target after accounting for required routes and pads, and the number of rooms the game generated. Turning expansion off uses the local stock base with structural space still reserved. Loot and quotas use their own settings.
+**Expand map** targets 150% of the largest stock room budget for one rival or 175% for two. With a stage-one local crew and two stage-ten rivals, the base target is 18. The log reports the base target, the target after accounting for required routes and pads, and the number of rooms the game generated. Turning expansion off uses the local stock base with structural space still reserved. Loot and quotas use their own settings.
 
-**Add capped rival enemy pressure** uses the strongest vanilla slot profile and adds at most one low plus one medium slot. At stage one the low/medium/high counts are `1/0/1` solo, `2/0/1` with one rival and `1/1/1` with two. Turning it off uses your exact local vanilla enemy slots.
+**Add enemies** uses the strongest vanilla slot profile and adds at most one low plus one medium slot. At stage one the low/medium/high counts are `1/0/1` solo, `2/0/1` with one rival and `1/1/1` with two. Turning it off uses your exact local vanilla enemy slots.
 
 Use one rival, then two. Confirm the F8 summary reports **1/1** or **2/2 rival trucks reachable**. Walk through each doorway in both directions and check that the Tab map follows the route you walked. Check that each stock truck has its open pad beside it. With added enemy pressure off, the same route should still work. For two stage-ten rivals and a stage-one local crew, look for one local pad and four pads per rival. Closed later rival pads should show the amber ownership warning within 5 m without displaying stock **Ready**. The dot fades in within 13 m, walls hide the cue, and you can still move cargo through the pad.
 
@@ -44,7 +44,7 @@ The local queue stores short-lived ticket IDs, compatibility digests, region, an
 
 ## Shared-folder gameplay test
 
-Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.46` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
+Use two live game clients with R.E.P.O. Steam build `26893562`, BepInExPack `5.4.2305`, and the same Rivals `0.1.47` files. Give each client its own mod profile and Steam test account. The Rivals code coordinates two stock private lobbies. Each Steam session still handles its own game login.
 
 ## Set up the pair
 

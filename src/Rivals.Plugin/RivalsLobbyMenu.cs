@@ -55,7 +55,6 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
     private MenuButton? second;
     private MenuButton? third;
     private MenuButton? discover;
-    private MenuButton? runSearch;
     private MenuButton? paste;
     private TextMeshProUGUI? body;
     private TextMeshProUGUI? joinHelp;
@@ -85,39 +84,24 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         if (IsOpen)
             return;
         page = OpenDialog(MenuPageIndex.PopUpTwoOptions);
-        if (!page || !page.TryGetComponent<MenuPageTwoOptions>(out var options))
+        if (!ReadOptions(page, out var primary, out var secondary, out var content))
         {
             Close();
             return;
         }
 
-        HeaderName.SetValue(page, "R.E.P.O Rivals");
-        if (Header.GetValue(page) is TextMeshProUGUI title && title)
-            title.text = "R.E.P.O Rivals";
-        first = (MenuButton)First.GetValue(options);
-        second = (MenuButton)Second.GetValue(options);
-        body = (TextMeshProUGUI)Body.GetValue(options);
-        if (lobby.RivalPoolEnabled && body)
-        {
-            CentreRow(body.rectTransform, 0f, 390f, 108f);
-            body.fontSizeMin = Mathf.Min(12f, body.fontSize);
-            body.fontSizeMax = body.fontSize;
-            body.enableAutoSizing = true;
-        }
-        OptionTwo.SetValue(options, null); // The stock Back action closes the page without choosing Join.
+        first = primary;
+        second = secondary;
+        body = content;
+        SetTitle(page!, "Rivals multiplayer");
+        LayoutOptions(page!, body, (RectTransform)second.transform.parent, 490f);
         BindButton(first, FirstAction);
         BindButton(second, SecondAction);
         third = CloneButton(second, second.transform.parent, "Back", ThirdAction);
         var row = (RectTransform)second.transform.parent;
-        row.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, lobby.RivalPoolEnabled ? 495f : 415f);
         discover = CloneButton(second, row, "Find rivals", DiscoverAction);
         discover.transform.SetSiblingIndex(third.transform.GetSiblingIndex());
-        if (lobby.RivalPoolEnabled)
-        {
-            runSearch = CloneButton(second, row, "Entire run", RunSearchAction);
-            runSearch.transform.SetSiblingIndex(first.transform.GetSiblingIndex() + 1);
-        }
-        CompactHighlight(page);
+        CompactHighlight(page!);
         Refresh();
     }
 
@@ -126,7 +110,6 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         if (!IsOpenPage(page))
             return;
         showComparison &= lobby.CanCompareInvite;
-        SetButton(runSearch, showSearchConsent && !lobby.RunSearchActive && !lobby.HasCode && !lobby.Searching ? "Entire run" : null);
         SetButton(discover, showComparison || lobby.Searching || lobby.RunSearchActive ? null :
             lobby.CanCompareInvite ? "Compare mods" : lobby.HasCode ? null :
             !showSearchConsent && (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled || lobby.LocalSearchEnabled) ? "Find rivals" :
@@ -161,7 +144,7 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
             SetButton(third, lobby.RivalPoolEnabled && lobby.FriendSearchEnabled ? "Steam friends"
                 : (lobby.RivalPoolEnabled || lobby.FriendSearchEnabled) && lobby.LocalSearchEnabled ? "This PC" : null);
             SetBody(lobby.RivalPoolEnabled
-                ? "Search for one mission or choose Entire run to resume at each truck. Public rivals shares your Steam ID with the pool. Your lobby stays private. PvP and stolen loot can end your run."
+                ? "Search at each truck stop for the rest of your run. Public rivals shares your Steam ID with the pool. Your lobby stays private. PvP and stolen loot can end your run."
                 : lobby.FriendSearchEnabled
                 ? "Steam friends playing R.E.P.O. can see that you're searching. Two private solo crews can share the next mission. PvP and stolen loot can end your run."
                 : "This Windows account only. Two private solo crews can share the next mission. PvP and stolen loot can end your run.");
@@ -264,13 +247,6 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         Refresh();
     }
 
-    private void RunSearchAction()
-    {
-        showSearchConsent = false;
-        lobby.BeginRunSearch();
-        Refresh();
-    }
-
     private void OpenJoin()
     {
         if (!IsOpenPage(page) || IsOpenPage(joinPage))
@@ -343,6 +319,48 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         return IsOpenPage(CurrentPage.GetValue(manager) as MenuPage) ? manager.PageOpenOnTop(index) : manager.PageOpen(index, false);
     }
 
+    internal static bool ReadOptions(MenuPage? page, out MenuButton first, out MenuButton second, out TextMeshProUGUI body)
+    {
+        first = second = null!;
+        body = null!;
+        if (!page || !page.TryGetComponent<MenuPageTwoOptions>(out var options) ||
+            First.GetValue(options) is not MenuButton left || !left ||
+            Second.GetValue(options) is not MenuButton right || !right ||
+            Body.GetValue(options) is not TextMeshProUGUI content || !content)
+            return false;
+        OptionTwo.SetValue(options, null); // Stock Back closes the page without invoking a replaced choice.
+        first = left;
+        second = right;
+        body = content;
+        return true;
+    }
+
+    internal static TextMeshProUGUI? SetTitle(MenuPage page, string title)
+    {
+        HeaderName.SetValue(page, title);
+        if (Header.GetValue(page) is not TextMeshProUGUI label || !label)
+            return null;
+        label.text = title;
+        return label;
+    }
+
+    internal static void LayoutOptions(MenuPage page, TextMeshProUGUI body, RectTransform actions,
+        float width, float height = 224f, float bodyY = 5f, float bodyHeight = 100f)
+    {
+        if (page.transform.Find("Panel") is RectTransform panel && panel)
+            CentreRow(panel, 0f, width, height);
+        if (Header.GetValue(page) is TextMeshProUGUI title && title)
+            CentreRow(title.rectTransform, height * 0.5f - 33f, width - 48f, 40f);
+        if (body)
+        {
+            CentreRow(body.rectTransform, bodyY, width - 52f, bodyHeight);
+            body.fontSizeMax = body.fontSize;
+            body.fontSizeMin = Mathf.Min(11f, body.fontSizeMax);
+            body.enableAutoSizing = true;
+        }
+        CentreRow(actions, 28f - height * 0.5f, width - 32f, 34f);
+    }
+
     private void ReturnFromJoin()
     {
         joinPage = null;
@@ -353,16 +371,15 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
 
     private void LayoutJoinDialog(MenuPage native, MenuPagePopUpTextInput inputPage, MenuTextInput input, MenuButton back)
     {
-        HeaderName.SetValue(native, "Join Rivals");
+        var title = SetTitle(native, "Join Rivals");
         if (native.transform.Find("Panel") is RectTransform panel && panel)
             CentreRow(panel, 0f, 370f, JoinPanelHeight);
         CentreRow((RectTransform)input.transform, JoinFieldY, 320f, JoinFieldHeight);
         CentreRow((RectTransform)back.transform.parent, ActionsY, 300f, ActionsHeight);
 
-        if (Header.GetValue(native) is not TextMeshProUGUI title || !title)
+        if (!title)
             return;
-        title.text = "Join Rivals";
-        title.rectTransform.SetParent(native.transform, false);
+        title!.rectTransform.SetParent(native.transform, false);
         CentreRow(title.rectTransform, TitleY, 320f, TitleHeight);
         var help = InputBody.GetValue(inputPage) as TextMeshProUGUI;
         // The stock text popup can share its title and body label. The helper needs its own row.
@@ -379,7 +396,7 @@ internal sealed class RivalsLobbyMenu(InternetFixtureLaunch lobby) : IDisposable
         joinHelp = help;
     }
 
-    private static void CentreRow(RectTransform row, float y, float width, float height)
+    internal static void CentreRow(RectTransform row, float y, float width, float height)
     {
         row.anchorMin = row.anchorMax = row.pivot = new Vector2(0.5f, 0.5f);
         row.anchoredPosition = new Vector2(0f, y);
