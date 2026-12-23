@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.45
+
+- Opt into public matchmaking for the entire run and see a **Rival crew ready** alert in truck staging.
+- Rejoin a reserved seat after a brief disconnect during an active shared mission. Rivals verifies the original room, crew and extraction ledger before resuming.
+- See game build, Photon region and mod-loadout mismatches for private invites. Both players can agree to compare plugin IDs, versions and files.
+- See each crew's extracted value, bonus payouts, rescues and departure outcome in **Last map**.
+- See the eligible queue and compatible online session counts in F7. The hosted pool needs the updated Worker and population database migration to report these counts.
+
 ## 0.1.43
 
 - Add optional More Extract Types support in Rivals shared missions. Install matching versions of both mods for every player to use the new bonus rooms.

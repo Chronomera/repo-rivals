@@ -50,4 +50,4 @@ This preview targets **R.E.P.O. v0.5.4** on Steam build `26893562`. Live multipl
 
 ## Optional bonus extracts
 
-Install More Extract Types and Rivals 0.1.43 on every participant's client to enable compatible bonus rooms in a shared mission. The activating crew receives the bonus payout, including later drawers in the same room. The expiring tram instead pays each crew for its own carriage. Bonus payouts do not satisfy mandatory extraction quota.
+Install matching versions of More Extract Types and Rivals on every participant's client to enable compatible bonus rooms in a shared mission. The activating crew receives the bonus payout, including later drawers in the same room. The expiring tram instead pays each crew for its own carriage. Bonus payouts do not satisfy mandatory extraction quota.
