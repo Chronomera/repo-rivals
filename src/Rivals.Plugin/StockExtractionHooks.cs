@@ -165,9 +165,9 @@ internal sealed class StockExtractionHooks : IDisposable
 
     public bool HasSpawnedBudget(int scene, long quota)
     {
-        var modules = UnityEngine.Object.FindObjectsByType<Module>(FindObjectsSortMode.None).Count(module => module.gameObject.scene.handle == scene);
+        var modules = UnityEngine.Object.FindObjectsByType<Module>(FindObjectsSortMode.None).Count(module => module.gameObject.scene.handle == scene && !SupplementaryGenerationCompatibility.IsSupplementary(module));
         var loot = UnityEngine.Object.FindObjectsByType<ValuableObject>(FindObjectsSortMode.None)
-            .Where(item => item.gameObject.scene.handle == scene).ToArray();
+            .Where(item => item.gameObject.scene.handle == scene && !SupplementaryGenerationCompatibility.IsSupplementary(item)).ToArray();
         return loot.All(item => LootReady.GetValue(item) is true) && budget.CanRelease(modules,
             loot.Sum(item => (long)Mathf.Max(0, Mathf.FloorToInt(Read<float>(LootValue, item)))), quota);
     }
