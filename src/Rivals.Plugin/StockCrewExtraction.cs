@@ -769,7 +769,8 @@ internal sealed class StockCrewExtraction
         var values = new List<int>();
         foreach (var valuable in UnityEngine.Object.FindObjectsByType<ValuableObject>(FindObjectsSortMode.None))
         {
-            if (valuable.gameObject.scene != scene || !valuable.TryGetComponent<PhysGrabObject>(out _) ||
+            if (valuable.gameObject.scene != scene || SupplementaryGenerationCompatibility.IsSupplementary(valuable) ||
+                !valuable.TryGetComponent<PhysGrabObject>(out _) ||
                 !valuable.TryGetComponent<PhotonView>(out var view) || !view.IsRoomView ||
                 view.ViewID <= 0 || view.ViewID != view.InstantiationId || PhotonView.Find(view.ViewID) != view)
                 continue;
